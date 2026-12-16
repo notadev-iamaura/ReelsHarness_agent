@@ -148,6 +148,8 @@ if __name__ == "__main__":
 def planning():
     from PIL import Image
     import storyboard as sb
+
+    assert sb.clock(0.96) == "00:00.96" and sb.clock(59.967) == "00:59.967"
     import copy
 
     def reject(fn):

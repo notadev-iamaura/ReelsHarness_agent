@@ -204,9 +204,10 @@ def font(n, b=True):
 
 
 def clock(sec):
-    ms = round(sec * 10)
-    m, v = divmod(ms, 600)
-    return f"{m:02}:{v//10:02}" + (f".{v%10}" if v % 10 else "")
+    milliseconds = math.floor(sec * 1000 + 1e-8)
+    m, v = divmod(milliseconds, 60000)
+    fraction = f"{v % 1000:03}".rstrip("0")
+    return f"{m:02}:{v//1000:02}" + ("." + fraction if fraction else "")
 
 
 def page(p, root, o):
