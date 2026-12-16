@@ -1,0 +1,14 @@
+# Only audited engine files belong here. Media and job state live elsewhere.
+/*
+!/.gitignore
+!/README.md
+!/AGENTS.md
+!/requirements.txt
+!/preset.json
+!/reel.py
+!/verify.py
+!/start.py
+!/session.py
+!/test_render.py
+!/agent.py
+!/pack.py
