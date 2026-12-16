@@ -238,3 +238,46 @@ def planning():
 
 if __name__ == "__main__":
     planning()
+
+
+def family_test():
+    import reel
+    import copy
+
+    def rejects(func, *args):
+        try:
+            func(*args)
+        except ValueError:
+            return
+        raise AssertionError("expected failure")
+
+    c = dict(
+        start=0,
+        end=5,
+        camera=[[180, 320, 360]] * 2,
+        reaction=dict(target=[142, 265, 260], times=[0, 2, 3, 5]),
+    )
+    p = dict(style={"profile": "family"}, clips=[c])
+    reel.check_motion(p)
+    positions = [reel.camera_at(c, i) for i in range(150)]
+    assert positions[0] == positions[-1] == (180, 320, 360)
+    assert positions[60] == positions[90] == (142, 265, 260)
+    assert all(positions[i][2] >= positions[i + 1][2] for i in range(60))
+    assert all(positions[i][2] <= positions[i + 1][2] for i in range(90, 149))
+    rejects(reel.check_motion, dict(style=p["style"], clips=[c, c]))
+    fast = copy.deepcopy(p)
+    fast["clips"][0]["reaction"]["times"][1] = 0.35
+    rejects(reel.check_motion, fast)
+    for bad in ["아ㅁ", "켜�"]:
+        rejects(reel.caption_check, dict(id="sample", text=bad))
+    for good in ["와ㅋㅋㅋ", "어... (다시) 시작", "이런ㅠㅠ"]:
+        reel.caption_check(dict(id="q", text=good))
+    sty = json.loads(Path(__file__).with_name("preset.json").read_text())["style"]
+    sty["profile"] = "family"
+    for role in ["title", "lyric", "line", "note"]:
+        reel.overlay(dict(id="caption", text="다시 시작해 볼까?", style=role), sty, 360)
+    print("PASS soft title and serif, Hangul checks, single slow return zoom")
+
+
+if __name__ == "__main__":
+    family_test()

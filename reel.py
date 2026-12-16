@@ -84,11 +84,93 @@ def frames(c):
     return round((c["end"] - c["start"]) * FPS)
 
 
+def caption_check(q):
+    text = q["text"]
+    check(
+        not re.search(r"[\ufffd\x00-\x08\x0b-\x1f]", text), "broken caption " + q["id"]
+    )
+    # Keep deliberate laughter, tears and approved colloquialisms.
+    import unicodedata
+
+    chars = unicodedata.normalize("NFC", text)
+    parts = re.findall(r"[ㄱ-ㅣᄀ-ᇿ]+", chars)
+    check(
+        all(set(t) <= set("ㅋㅎㅠㅜ") for t in parts)
+        or q.get("intentional_text") == text,
+        "review isolated Hangul jamo in " + q["id"],
+    )
+
+
+def check_motion(p):
+    family = p["style"].get("profile") == "family"
+    moves = 0
+    for c in p["clips"]:
+        a, b = c["camera"]
+        z = c.get("reaction")
+        if family:
+            check(
+                a == b,
+                "family profile uses a static base shot, use reaction for one return zoom",
+            )
+        if z is None:
+            continue
+        moves += 1
+        check(
+            isinstance(z, dict) and set(z) == {"target", "times"} and a == b,
+            "reaction needs a static base, target and times",
+        )
+        target = z["target"]
+        check(
+            isinstance(target, list)
+            and len(target) == 3
+            and all(type(x) in (int, float) and math.isfinite(x) for x in target),
+            "invalid reaction target",
+        )
+        check(16 <= target[2] < a[2], "reaction must move closer")
+        t = z["times"]
+        check(
+            len(t) == 4
+            and all(type(x) in (int, float) and math.isfinite(x) for x in t),
+            "invalid reaction times",
+        )
+        start, arrive, leave, end = t
+        check(
+            0 <= start < arrive <= leave < end <= frames(c) / FPS + 1e-6,
+            "reaction outside shot",
+        )
+        check(
+            min(arrive - start, end - leave) >= 1.2 - 1e-6,
+            "allow at least 1.2 s per direction",
+        )
+    if family:
+        check(moves <= 1, "only one reaction zoom per family edit")
+
+
+def camera_at(c, i):
+    a, b = c["camera"]
+    z = c.get("reaction")
+    if z is None:
+        f = ease(i / max(1, frames(c) - 1))
+    else:
+        start, arrive, leave, end = z["times"]
+        t = i / FPS
+        if i == frames(c) - 1 or t <= start or t >= end:
+            return tuple(a)
+        f = (
+            ease((t - start) / (arrive - start))
+            if t < leave
+            else ease((end - t) / (end - leave))
+        )
+        b = z["target"]
+    return tuple(x + (y - x) * f for x, y in zip(a, b))
+
+
 def validate(p, root):
     check(p["schema"] == 1 and len(p["clips"]) > 0, "empty project or invalid version")
     files = {}
     seen = set()
     sty = p["style"]
+    check_motion(p)
     check(
         34 <= sty["size"] <= 115 and 0.5 <= sty["baseline"] <= 0.79,
         "unsafe subtitle placement",
@@ -120,7 +202,9 @@ def validate(p, root):
             0 <= c.get("anchor", 0.46) <= 1 and len(c["camera"]) == 2,
             "camera needs start and end positions",
         )
-        for x, y, w in c["camera"]:
+        for x, y, w in c["camera"] + (
+            [c["reaction"]["target"]] if c.get("reaction") else []
+        ):
             check(
                 0 <= x <= file["width"]
                 and 0 <= y <= file["height"]
@@ -134,11 +218,13 @@ def validate(p, root):
             )
         tracks = {}
         for q in sorted(c["cues"], key=lambda q: q["start"]):
+            caption_check(q)
             style = q["style"]
-            track = "top" if style == "title" else "bottom"
+            track = "top" if style in ("title", "aside") else "bottom"
             check(
                 q["id"] not in seen
-                and style in ["line", "focus", "title", "note", "end"],
+                and style
+                in ["line", "focus", "title", "note", "end", "lyric", "aside"],
                 "bad cue id/style",
             )
             check(
@@ -170,7 +256,7 @@ def write_srt(p, dest):
     out = []
     for c in p["clips"]:
         for q in sorted(c["cues"], key=lambda q: q["start"]):
-            if q["style"] not in ["line", "focus"]:
+            if q["style"] not in ["line", "focus", "lyric"]:
                 continue
             a = t / FPS + q["start"]
             b = t / FPS + min(q["end"], frames(c) / FPS)
@@ -189,15 +275,16 @@ def overlay(q, sty, width):
     ratio = width / 1080
     im = Image.new("RGBA", (1080, 1920))
     txt = q["text"]
+    soft = sty.get("profile") == "family" or q["style"] == "lyric"
     mode = q["style"]
     person = q.get("speaker")
     title = mode == "title"
     focus = mode == "focus"
-    note = mode == "note"
+    note = mode in ("note", "aside")
     y = (
         int(q["position"] * 1920)
         if "position" in q
-        else (218 if title else int(sty["baseline"] * 1920))
+        else (218 if title or mode == "aside" else int(sty["baseline"] * 1920))
     )
     fill_before = q.get("color")
     lines = txt.split("\n")
@@ -206,9 +293,23 @@ def overlay(q, sty, width):
     ink = "#100f19"
     fill = fill_before or (sty["accent"] if mode == "end" else sty["text"])
 
+    if soft and title and not fill_before:
+        fill = "#FFFFFF"
+
     def font(size, sans=True):
         return ImageFont.truetype(
-            str(FONT / ("NotoSansCJK-Bold.ttc" if sans else "NotoSerifCJK-Bold.ttc")),
+            str(
+                FONT
+                / (
+                    "NotoSansCJK-Bold.ttc"
+                    if sans
+                    else (
+                        "NotoSerifCJK-Regular.ttc"
+                        if mode == "lyric"
+                        else "NotoSerifCJK-Bold.ttc"
+                    )
+                )
+            ),
             size,
             index=1,
         )
@@ -223,7 +324,7 @@ def overlay(q, sty, width):
             radius=40,
             fill=sty["labels"][person],
             outline=ink,
-            width=5,
+            width=2 if soft else 5,
         )
         d.text((540, y - 122), person, font=f, fill=ink, anchor="mm")
     for i, line in enumerate(lines):
@@ -242,7 +343,7 @@ def overlay(q, sty, width):
             line,
             font=f,
             fill=fill,
-            stroke_width=5,
+            stroke_width=0 if soft else 5,
             stroke_fill=ink,
         )
         if sans:
@@ -253,7 +354,12 @@ def overlay(q, sty, width):
                 Image.Resampling.BICUBIC,
             )
         sh = Image.new("RGBA", layer.size)
-        sh.putalpha(layer.getchannel("A").filter(ImageFilter.GaussianBlur(7)))
+        alpha = layer.getchannel("A")
+        if soft:
+            alpha = alpha.filter(ImageFilter.MaxFilter(11))
+            sh.putalpha(alpha.filter(ImageFilter.GaussianBlur(6)))
+            im.alpha_composite(sh, (0, y - 90 + i * 113 + 3))
+        sh.putalpha(alpha.filter(ImageFilter.GaussianBlur(7)))
         top = y - 90 + i * 113
         im.alpha_composite(sh, (1, top + 7))
         im.alpha_composite(layer, (0, top))
@@ -374,9 +480,7 @@ def shot(c, src, width, sty, file, clean):
                         (w, h),
                         interpolation=cv.INTER_NEAREST,
                     )
-            f = ease(i / max(1, frames(c) - 1))
-            a, b = c["camera"]
-            cx, cy, w = [x + (y - x) * f for x, y in zip(a, b)]
+            cx, cy, w = camera_at(c, i)
             scale = w / width
             mx = cx - w / 2
             my = cy - height * c.get("anchor", 0.46) * scale

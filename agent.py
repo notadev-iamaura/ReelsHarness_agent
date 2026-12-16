@@ -7,7 +7,7 @@ from reel import check, digest, sha, frames, validate, FPS
 from verify import media
 
 ENGINE = sha(Path(reel.__file__))
-VIS = {"camera", "blur", "anchor"}
+VIS = {"camera", "blur", "anchor", "reaction"}
 SOUND = {"gain", "mute"}
 CUE = {"start", "end", "text", "style", "speaker", "size", "position", "color"}
 
@@ -44,6 +44,7 @@ def timeline(p):
                 source=c["source"],
                 source_time=[c["start"], c["end"]],
                 camera=c["camera"],
+                reaction=c.get("reaction"),
                 gain=c["gain"],
                 mute=c.get("mute", False),
                 blur=c.get("blur", []),
