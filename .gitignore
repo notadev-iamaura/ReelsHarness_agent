@@ -12,3 +12,8 @@
 !/test_render.py
 !/agent.py
 !/pack.py
+!/.github/
+/.github/*
+!/.github/workflows/
+/.github/workflows/*
+!/.github/workflows/check.yml

@@ -1,0 +1,629 @@
+"""Portable, shot-cached vertical video renderer. See README.md for the project format."""
+
+import argparse, json, sys, shutil, hashlib, math, os, re, subprocess as sp, tempfile, time, wave
+from pathlib import Path
+from fractions import Fraction
+import cv2 as cv
+import numpy as np
+from PIL import Image, ImageFont, ImageDraw, ImageFilter
+
+cv.setNumThreads(2)
+FPS = 30
+HZ = 24000
+FONT = Path("/usr/share/fonts/opentype/noto")
+
+
+def digest(obj):
+    return hashlib.sha256(
+        json.dumps(obj, sort_keys=True, ensure_ascii=False).encode()
+    ).hexdigest()
+
+
+def sha(path):
+    with open(path, "rb") as f:
+        h = hashlib.sha256()
+        for buf in iter(lambda: f.read(1048576), b""):
+            h.update(buf)
+    return h.hexdigest()
+
+
+def check(ok, why):
+    if not ok:
+        raise ValueError(why)
+
+
+def ff(*args, **kw):
+    return sp.run(
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-nostdin",
+            "-y",
+            *map(str, args),
+        ],
+        check=True,
+        **kw,
+    )
+
+
+def probe(path):
+    return json.loads(
+        sp.check_output(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-show_streams",
+                "-show_format",
+                "-of",
+                "json",
+                str(path),
+            ]
+        )
+    )
+
+
+def srcinfo(path):
+    data = probe(path)
+    v = next(x for x in data["streams"] if x["codec_type"] == "video")
+    w, h = v["width"], v["height"]
+    if any(int(d.get("rotation", 0)) % 180 for d in v.get("side_data_list", [])):
+        w, h = h, w
+    return dict(
+        width=w,
+        height=h,
+        duration=float(v.get("duration") or data["format"]["duration"]),
+        audio=any(x["codec_type"] == "audio" for x in data["streams"]),
+        sha256=sha(path),
+    )
+
+
+def frames(c):
+    return round((c["end"] - c["start"]) * FPS)
+
+
+def validate(p, root):
+    check(p["schema"] == 1 and len(p["clips"]) > 0, "empty project or invalid version")
+    files = {}
+    seen = set()
+    sty = p["style"]
+    check(
+        34 <= sty["size"] <= 115 and 0.5 <= sty["baseline"] <= 0.79,
+        "unsafe subtitle placement",
+    )
+    for name, s in p["sources"].items():
+        path = (root / s["file"]).resolve()
+        check(
+            path.is_relative_to(root) and path.is_file(), "missing source " + s["file"]
+        )
+        info = srcinfo(path)
+        check(info["sha256"] == s["sha256"], "different source " + s["file"])
+        files[name] = dict(info, path=path)
+    for c in p["clips"]:
+        key = c["id"]
+        d = c["end"] - c["start"]
+        file = files[c["source"]]
+        check(
+            key not in seen and re.fullmatch("[a-zA-Z0-9_-]+", key),
+            "invalid or duplicate id",
+        )
+        seen.add(key)
+        check(
+            0 <= c["start"] < c["end"] <= file["duration"] + 0.001
+            and frames(c) > 0
+            and -60 <= c["gain"] <= 30,
+            "invalid time or gain " + key,
+        )
+        check(
+            0 <= c.get("anchor", 0.46) <= 1 and len(c["camera"]) == 2,
+            "camera needs start and end positions",
+        )
+        for x, y, w in c["camera"]:
+            check(
+                0 <= x <= file["width"]
+                and 0 <= y <= file["height"]
+                and 16 <= w <= file["width"] * 3,
+                "bad camera " + key,
+            )
+        for x, y, w, h in c.get("blur", []):
+            check(
+                0 <= x < x + w <= file["width"] and 0 <= y < y + h <= file["height"],
+                "bad blur region",
+            )
+        tracks = {}
+        for q in sorted(c["cues"], key=lambda q: q["start"]):
+            style = q["style"]
+            track = "top" if style == "title" else "bottom"
+            check(
+                q["id"] not in seen
+                and style in ["line", "focus", "title", "note", "end"],
+                "bad cue id/style",
+            )
+            check(
+                tracks.get(track, 0) <= q["start"] < q["end"] <= d + 0.001,
+                "cue overlap or overrun " + q["id"],
+            )
+            check(
+                q["text"].strip() and len(q["text"].splitlines()) <= 2,
+                "empty or too many lines",
+            )
+            check(
+                not q.get("speaker") or q["speaker"] in sty["labels"], "unknown speaker"
+            )
+            tracks[track] = q["end"]
+            seen.add(q["id"])
+    return files
+
+
+def stamp(t):
+    ms = round(t * 1000)
+    s, ms = divmod(ms, 1000)
+    m, s = divmod(s, 60)
+    h, m = divmod(m, 60)
+    return f"{h:02}:{m:02}:{s:02},{ms:03}"
+
+
+def write_srt(p, dest):
+    t = 0
+    out = []
+    for c in p["clips"]:
+        for q in sorted(c["cues"], key=lambda q: q["start"]):
+            if q["style"] not in ["line", "focus"]:
+                continue
+            a = t / FPS + q["start"]
+            b = t / FPS + min(q["end"], frames(c) / FPS)
+            out.append(f"{len(out)+1}\n{stamp(a)} --> {stamp(b)}\n{q['text']}\n\n")
+        t += frames(c)
+    dest.write_text("".join(out), encoding="utf-8")
+
+
+def ease(v):
+    t = min(1, max(0, v))
+    return t * t * (3 - 2 * t)
+
+
+def overlay(q, sty, width):
+    height = width * 16 // 9
+    ratio = width / 1080
+    im = Image.new("RGBA", (1080, 1920))
+    txt = q["text"]
+    mode = q["style"]
+    person = q.get("speaker")
+    title = mode == "title"
+    focus = mode == "focus"
+    note = mode == "note"
+    y = (
+        int(q["position"] * 1920)
+        if "position" in q
+        else (218 if title else int(sty["baseline"] * 1920))
+    )
+    fill_before = q.get("color")
+    lines = txt.split("\n")
+    if not title and len(lines) > 1:
+        y -= 84
+    ink = "#100f19"
+    fill = fill_before or (sty["accent"] if mode == "end" else sty["text"])
+
+    def font(size, sans=True):
+        return ImageFont.truetype(
+            str(FONT / ("NotoSansCJK-Bold.ttc" if sans else "NotoSerifCJK-Bold.ttc")),
+            size,
+            index=1,
+        )
+
+    if person:
+        f = font(46)
+        w = f.getlength(person) + 54
+        d = ImageDraw.Draw(im)
+        check(w < 840, "speaker label too long")
+        d.rounded_rectangle(
+            [540 - w / 2, y - 158, 540 + w / 2, y - 80],
+            radius=40,
+            fill=sty["labels"][person],
+            outline=ink,
+            width=5,
+        )
+        d.text((540, y - 122), person, font=f, fill=ink, anchor="mm")
+    for i, line in enumerate(lines):
+        sz = 78 + i * 8 if title else 107 if focus else 57 if note else sty["size"]
+        sz = q.get("size", sz)
+        sans = title or note or mode == "end"
+        f = font(sz, sans)
+        while f.getlength(line) > 884 and sz > 40:
+            sz -= 1
+            f = font(sz, sans)
+        check(f.getlength(line) <= 884, "split long caption " + q["id"])
+        layer = Image.new("RGBA", (1080, 184))
+        l, a, r, b = f.getbbox(line)
+        ImageDraw.Draw(layer).text(
+            (540 - (l + r) / 2, 90 - (a + b) / 2),
+            line,
+            font=f,
+            fill=fill,
+            stroke_width=5,
+            stroke_fill=ink,
+        )
+        if sans:
+            layer = layer.transform(
+                layer.size,
+                Image.Transform.AFFINE,
+                (1, 0.155, -14, 0, 1, 0),
+                Image.Resampling.BICUBIC,
+            )
+        sh = Image.new("RGBA", layer.size)
+        sh.putalpha(layer.getchannel("A").filter(ImageFilter.GaussianBlur(7)))
+        top = y - 90 + i * 113
+        im.alpha_composite(sh, (1, top + 7))
+        im.alpha_composite(layer, (0, top))
+    if focus:
+        draw = ImageDraw.Draw(im)
+        for x, yy, r in [
+            (126, y - 36, 22),
+            (940, y + 9, 24),
+            (897, y - 71, 12),
+            (188, y + 54, 12),
+        ]:
+            draw.polygon(
+                [
+                    (
+                        x
+                        + r * math.cos(t * math.pi / 4) * (0.74 if not t % 2 else 0.25),
+                        yy + r * math.sin(t * math.pi / 4) * (1 if not t % 2 else 0.25),
+                    )
+                    for t in range(8)
+                ],
+                sty["accent"],
+            )
+    if width != 1080:
+        im = im.resize((width, height), Image.Resampling.LANCZOS)
+    x, y, r, b = im.getbbox()
+    rgba = np.array(im.crop((x, y, r, b)))
+    return x, y, rgba[:, :, 2::-1].astype("f"), rgba[:, :, 3:].astype("f") / 255
+
+
+def paint(frame, cue, graphic, t):
+    x, y, col, alpha = graphic
+    h, w = alpha.shape[:2]
+    op = ease((t - cue["start"] + 0.055) / 0.115)
+    local = frame[y : y + h, x : x + w]
+    local[:] = (local + (col - local) * alpha * op).astype(np.uint8)
+
+
+def shot(c, src, width, sty, file, clean):
+    height = width * 16 // 9
+    masks = [] if clean else [(q, overlay(q, sty, width)) for q in c["cues"]]
+    video = cv.VideoCapture(str(src["path"]))
+    video.set(cv.CAP_PROP_POS_MSEC, c["start"] * 1000)
+    ok, g = video.read()
+    check(ok, "failed to read " + c["id"])
+    check(
+        (g.shape[1], g.shape[0]) == (src["width"], src["height"]),
+        "unexpected orientation",
+    )
+    # Sequential decoding, selecting the nearest presentation time, also for VFR.
+    first = video.get(cv.CAP_PROP_POS_MSEC) / 1000
+    fps = video.get(cv.CAP_PROP_FPS) or FPS
+
+    def read_next(prev):
+        ok, v = video.read()
+        if not ok:
+            return math.inf, None
+        pt = video.get(cv.CAP_PROP_POS_MSEC) / 1000
+        return (pt if pt > prev else prev + 1 / fps), v
+
+    nxt, v = read_next(first)
+    proc = sp.Popen(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-nostdin",
+            "-y",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "bgr24",
+            "-s",
+            f"{width}x{height}",
+            "-r",
+            str(FPS),
+            "-i",
+            "-",
+            "-an",
+            "-vf",
+            "scale=out_color_matrix=bt709,format=yuv420p",
+            "-colorspace",
+            "bt709",
+            "-color_trc",
+            "bt709",
+            "-color_primaries",
+            "bt709",
+            "-c:v",
+            "libx264",
+            "-threads",
+            "4",
+            "-preset",
+            "veryfast",
+            "-bf",
+            "0",
+            "-crf",
+            "17",
+            "-video_track_timescale",
+            "90000",
+            str(file),
+        ],
+        stdin=sp.PIPE,
+    )
+    rows = np.arange(height, dtype="f")
+    try:
+        for i in range(frames(c)):
+            t = i / FPS
+            target = c["start"] + t
+            while (first + nxt) / 2 <= target:
+                first, g = nxt, v
+                nxt, v = read_next(first)
+            raw = g
+            if c.get("blur"):
+                raw = g.copy()
+                for x, y, w, h in c["blur"]:
+                    patch = g[y : y + h, x : x + w]
+                    raw[y : y + h, x : x + w] = cv.resize(
+                        cv.resize(patch, (7, 7), interpolation=cv.INTER_AREA),
+                        (w, h),
+                        interpolation=cv.INTER_NEAREST,
+                    )
+            f = ease(i / max(1, frames(c) - 1))
+            a, b = c["camera"]
+            cx, cy, w = [x + (y - x) * f for x, y in zip(a, b)]
+            scale = w / width
+            mx = cx - w / 2
+            my = cy - height * c.get("anchor", 0.46) * scale
+            frame = cv.warpAffine(
+                raw,
+                np.array([[scale, 0, mx], [0, scale, my]]),
+                (width, height),
+                flags=cv.INTER_LINEAR | cv.WARP_INVERSE_MAP,
+                borderMode=cv.BORDER_REPLICATE,
+            )
+            # Fill exposed canvas with a defocused view of this frame.
+            if (
+                mx <= 0
+                or my <= 0
+                or mx + w >= raw.shape[1] - 1
+                or my + height * scale >= raw.shape[0] - 1
+            ):
+                sample = cv.resize(raw, (46, 80), interpolation=cv.INTER_LINEAR)
+                bg = cv.GaussianBlur(sample, (0, 0), 5)
+                bg = cv.convertScaleAbs(bg, alpha=0.56)
+            if mx < 0 or mx + w > raw.shape[1]:
+                for l, r in [
+                    (0, max(0, min(width, int(-mx / scale)))),
+                    (max(0, min(width, int((raw.shape[1] - mx) / scale))), width),
+                ]:
+                    if r > l:
+                        frame[:, l:r] = cv.resize(bg, (r - l, height))
+            for border, sign in [(-my / scale, 1), ((raw.shape[0] - my) / scale, -1)]:
+                if (sign == 1 and border <= 0) or (sign == -1 and border >= height):
+                    continue
+                lo, hi = (
+                    (0, min(height, int(border + height * 0.036)))
+                    if sign == 1
+                    else (max(0, int(border - height * 0.036)), height)
+                )
+                if hi <= lo:
+                    continue
+                fade = np.clip((rows[lo:hi] - border) * sign / (height * 0.036), 0, 1)[
+                    :, None, None
+                ]
+                strip = frame[lo:hi]
+                soft = cv.resize(bg[:35] if sign == 1 else bg[-35:], (width, hi - lo))
+                strip[:] = strip * fade + soft * (1 - fade)
+            for q, graph in masks:
+                if q["start"] <= t < q["end"]:
+                    paint(frame, q, graph, t)
+            proc.stdin.write(frame.tobytes())
+    finally:
+        proc.stdin.close()
+        video.release()
+        check(proc.wait() == 0, "encode error")
+
+
+def audio(p, files, cache, work):
+    parts = []
+    per = HZ // FPS
+    for c in p["clips"]:
+        src = files[c["source"]]
+        n = frames(c) * per
+        if not src["audio"] or c.get("mute"):
+            x = np.zeros(n, "f")
+        else:
+            path = cache / (src["sha256"] + ".f32")
+            if not path.exists():
+                tmp = work / "temp.f32"
+                ff(
+                    "-i",
+                    src["path"],
+                    "-map",
+                    "0:a:0",
+                    "-vn",
+                    "-ac",
+                    "1",
+                    "-af",
+                    f"aresample={HZ}:async=1:first_pts=0,asetpts=N/SR/TB",
+                    "-f",
+                    "f32le",
+                    tmp,
+                )
+                tmp.replace(path)
+            with open(path, "rb") as f:
+                f.seek(round(c["start"] * HZ) * 4)
+                x = np.fromfile(f, dtype="<f4", count=n)
+            if len(x) < n:
+                x = np.pad(x, (0, n - len(x)))
+            x *= 10 ** (c["gain"] / 20)
+            m = min(n // 2, 360)
+            x[:m] *= np.linspace(0, 1, m)
+            x[-m:] *= np.linspace(1, 0, m)
+        parts.append(x)
+    fx = p.get("voice_filter", True)
+    af = (
+        "highpass=f=115,afftdn=nr=8:nf=-45:tn=1:gs=5,acompressor=threshold=0.11:ratio=2.5:attack=7:release=140:makeup=1.6,loudnorm=I=-17:TP=-1.6:LRA=9,"
+        if fx
+        else ""
+    ) + "aresample=48000"
+    ff(
+        "-f",
+        "f32le",
+        "-ar",
+        HZ,
+        "-ac",
+        1,
+        "-i",
+        "pipe:0",
+        "-af",
+        af,
+        work / "voice.wav",
+        input=np.concatenate(parts).tobytes(),
+    )
+
+
+def render(p, root, out, width, clean):
+    start = time.perf_counter()
+    files = validate(p, root)
+    cache = root / ".cache"
+    cache.mkdir(exist_ok=True)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    check(out.suffix.lower() == ".mp4" and not out.exists(), "choose a new .mp4 output")
+    report = {
+        "engine": sha(Path(__file__)),
+        "project": digest(p),
+        "width": width,
+        "clean": clean,
+        "shots": [],
+    }
+    with tempfile.TemporaryDirectory(dir=cache) as temp:
+        work = Path(temp)
+        ls = []
+        clock = 0
+        for c in p["clips"]:
+            src = files[c["source"]]
+            layers = {
+                k: v for k, v in c.items() if k not in ["gain", "mute", "id", "cues"]
+            }
+            if not clean and c["cues"]:
+                layers.update(cues=c["cues"], style=p["style"])
+            key = digest([report["engine"], src["sha256"], width, layers])
+            file = cache / (key + ".mp4")
+            reuse = file.exists()
+            if not reuse:
+                tmp = work / "shot.mp4"
+                shot(c, src, width, p["style"], tmp, clean)
+                check(
+                    int(probe(tmp)["streams"][0]["nb_frames"]) == frames(c), "bad clip"
+                )
+                tmp.replace(file)
+            print("reuse" if reuse else "built", c["id"], clock / FPS, flush=True)
+            report["shots"].append(
+                dict(id=c["id"], at=clock / FPS, hash=key, reused=reuse)
+            )
+            clock += frames(c)
+            ls.append("file '../" + file.name + "'")
+        (work / "files.txt").write_text("\n".join(ls) + "\n")
+        audio(p, files, cache, work)
+        tempvideo = work / "out.mp4"
+        ff(
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            work / "files.txt",
+            "-i",
+            work / "voice.wav",
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+            "-c:v",
+            "copy",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "128k",
+            "-movflags",
+            "+faststart",
+            tempvideo,
+        )
+        info = probe(tempvideo)
+        v, a = info["streams"]
+        dt = abs(float(v["duration"]) - float(a["duration"]))
+        check(
+            int(v["nb_frames"]) == clock
+            and v["width"] == width
+            and v["height"] == width * 16 // 9
+            and dt < 0.07,
+            "final QC failed",
+        )
+        ff("-v", "error", "-xerror", "-i", tempvideo, "-f", "null", "-")
+        report.update(
+            frames=clock,
+            duration=clock / FPS,
+            av_delta=dt,
+            sha256=sha(tempvideo),
+            seconds=round(time.perf_counter() - start, 2),
+        )
+        shutil.move(tempvideo, out)
+        if not clean:
+            write_srt(p, out.with_suffix(".srt"))
+        out.with_suffix(".report.json").write_text(
+            json.dumps(report, indent=2, ensure_ascii=False)
+        )
+        print(report["seconds"], "seconds")
+
+
+def main():
+    cli = argparse.ArgumentParser()
+    cli.add_argument("project", type=Path)
+    cli.add_argument("--edit", nargs=2, metavar=("CUE_ID", "TEXT"))
+    cli.add_argument("--confirmed", action="store_true")
+    cli.add_argument("-o", "--out", type=Path)
+    cli.add_argument("--width", type=int, default=1080, choices=[360, 540, 720, 1080])
+    cli.add_argument("--clean", action="store_true")
+    args = cli.parse_args()
+    root = args.project.resolve().parent
+    p = json.loads(args.project.read_text(encoding="utf-8"))
+    if args.edit:
+        key, value = args.edit
+        check(
+            args.out
+            and args.out.suffix == ".json"
+            and args.out.resolve().parent == root
+            and not args.out.exists(),
+            "use a new JSON beside the project",
+        )
+        found = [q for c in p["clips"] for q in c["cues"] if q["id"] == key]
+        check(len(found) == 1, "cue not found")
+        q = found[0]
+        check(not q.get("locked") or args.confirmed, "confirmed dialogue is locked")
+        q["text"] = value
+        validate(p, root)
+        args.out.write_text(
+            json.dumps(p, indent=2, ensure_ascii=False), encoding="utf-8"
+        )
+    elif args.out:
+        render(p, root, args.out, args.width, args.clean)
+    else:
+        validate(p, root)
+        print(
+            "OK",
+            len(p["clips"]),
+            "shots",
+            sum(map(frames, p["clips"])) / FPS,
+            "seconds",
+        )
+
+
+if __name__ == "__main__":
+    main()

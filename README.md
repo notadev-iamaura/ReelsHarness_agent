@@ -1,0 +1,93 @@
+# Reels Harness
+
+**GPT가 영상을 보고 편집을 결정하면, 이 도구가 그 결정을 재현하고 수정 범위를 검증한다.**
+
+1. 새 영상은 별도 작업 폴더에 두고 대사와 구도를 확인한 뒤 편집표를 작성한다.
+2. 기준본의 체크포인트를 저장한다. 요청한 시간의 장면과 자막을 찾아 변경 계획을 검토한다.
+3. 새 버전으로 출력한 뒤 나머지 장면과 소리가 보존됐는지 검사한다.
+
+가족 영상, 원본 경로, 실제 자막, 편집 캐시는 저장소에 올리지 않는다. 예제와 테스트는 합성 영상으로 실행한다.
+
+한국어 세로 영상 편집을 위한 Linux 명령줄 도구. 원본을 보존하고 별도 JSON으로 구간, 구도, 확대, 화자, 대사, 고정 모자이크, 음량을 지정한다. 장면별로 렌더링 결과를 재사용하며 30fps MP4와 대사 SRT, 검사 보고서를 생성한다. 자동 전사, 얼굴 추적, 그래픽 타임라인, 상시 실행 서버는 포함하지 않는다.
+
+## 시작하기
+
+Debian 13, Python 3.12, Git, FFmpeg 7.1(libx264, AAC 포함), ffprobe, fonts-noto-cjk에서 확인했다. Python 가상 환경에서 아래 명령으로 설치하고 합성 영상으로 검사한다.
+
+```sh
+python -m pip install -r requirements.txt
+python test_render.py
+```
+
+작업 폴더는 저장소 밖에 둔다. 원본을 ../job/input.mp4에 두고 실행한다. 새 프로젝트는 입력 전체를 사용한다. 원본이 여러 개라면 start.py 뒤에 순서대로 추가한다.
+
+```sh
+python start.py ../job/v1.json ../job/input.mp4
+python reel.py ../job/v1.json
+python reel.py ../job/v1.json --width 540 -o ../job/preview.mp4
+python reel.py ../job/v1.json -o ../job/final.mp4
+```
+
+## 버전 고정과 복원
+
+Git 저장소 루트에서 실행한다. ZIP만 받은 경우 일반 편집은 위 명령으로 가능하며 버전 복원 실험에는 Git 저장소와 커밋이 필요하다. Git에 등록한 작업용 코드와 session.py는 검토한 버전을 사용한다. 실행 환경의 의존성은 별도로 준비한다.
+
+```sh
+set -eu
+origin="$(pwd)"
+pin="$(git rev-parse HEAD)"
+engine="$(python session.py "$origin" ../job --pin "$pin")"
+python "$engine/reel.py" ../job/v1.json
+engine="$(python session.py "$origin" ../job)"
+```
+
+원격에서 복원하려면 origin에 `https://github.com/notadev-iamaura/ReelsHarness_agent.git`을 넣고 pin에 검토한 전체 커밋 SHA를 넣는다. 첫 실행은 지정 버전을 가져와 합성 영상 편집과 자막 변경 테스트를 통과한 뒤에만 작업 폴더에 engine.lock.json을 저장한다. 이후에는 같은 저장소와 잠금 파일을 사용한다. 캐시가 사라지면 같은 커밋을 다시 가져온다. 다른 버전으로 바꿀 때는 새 SHA를 --pin으로 지정한다. 이전 커밋도 같은 방식으로 복원할 수 있다. 원격 저장소에 커밋이 남아 있고 네트워크에서 접근할 수 있어야 한다. 오프라인 재현이 필요하면 검증한 코드 ZIP을 별도 보관한다.
+
+커밋 고정은 코드를 보존한다. 폰트와 FFmpeg가 다른 환경에서 출력 바이트까지 같다는 보장은 없다. session.py가 새 대화에서 자동 실행되려면 별도 실행 환경의 작업 시작 절차에 연결해야 한다. 프로젝트별로 한 번에 한 작업을 실행한다.
+
+## 편집표
+
+- clips 배열의 start, end는 원본 초 단위다. 끝은 제외한다. camera는 시작과 끝의 [중심 x, 중심 y, 가로 폭]을 원본 픽셀로 지정한다.
+- gain은 dB, mute는 음소거, voice_filter는 음성 정리 옵션이다. blur에는 고정 영역 [x, y, 폭, 높이]를 배열로 넣는다.
+- 각 컷의 cues에 아래 형식의 자막을 넣는다. 시간은 해당 컷 시작 기준 초다. 제목은 title, 대사는 line, 강조는 focus, 상황은 note, 결말은 end를 쓴다. 이름표는 style.labels에서 정의한다.
+
+```json
+[{"id":"line1","style":"line","speaker":"A","text":"안녕하세요","start":0,"end":0.8,"locked":false}]
+```
+
+```sh
+python reel.py ../job/v1.json --edit line1 '반가워요' -o ../job/v2.json
+python reel.py ../job/v2.json -o ../job/revision.mp4
+```
+
+locked가 true인 문구에는 --confirmed가 필요하다. --clean은 자막과 이름표를 생략한다. 전체 영상은 컷 단위로 다시 합치며 음성은 매번 처리한다. 새 출력 파일명을 사용한다. .cache에는 영상과 음성이 포함된다. 프로젝트, 원본, 캐시, 보고서, 자막, 로그는 비공개로 보관한다.
+
+## 대화형 에이전트에서 사용하는 체크포인트
+
+명령은 에이전트가 실행한다. 렌더러가 원본을 분석하거나 얼굴을 자동 인식하지 않는다. 에이전트는 원본을 보고 편집표를 만든 뒤 기존 컷과 자막을 ID로 수정한다. 아래 예시는 line1 자막을 넣은 v1.json을 전제로 한다. 시점은 완성본 기준이다.
+
+```sh
+python agent.py snapshot ../job/v1.json --out ../job/base.json
+python agent.py inspect ../job/base.json --at 0.4
+python agent.py render ../job/base.json --out ../job/a.mp4
+```
+
+inspect 결과의 base를 아래 예시의 BASE_ID에 넣고 change.json을 작업 폴더에 만든다. 대사 시작과 끝은 해당 컷의 시작 기준 초다.
+
+```json
+{"base":"BASE_ID","changes":[{"clip":"cut01","cue":"line1","set":{"color":"#FFE889","size":88}}]}
+```
+
+```sh
+python agent.py plan ../job/base.json --patch ../job/change.json
+python agent.py apply ../job/base.json --patch ../job/change.json --out ../job/next.json
+python agent.py render ../job/next.json --out ../job/b.mp4
+python agent.py verify ../job/base.json --child ../job/next.json --before ../job/a.mp4 --after ../job/b.mp4
+python pack.py pack ../job/next.json ../job/b.mp4 ../job/private.zip
+python pack.py restore ../job/private.zip ../restored
+```
+
+- 자막 단위로 text, speaker, style, start, end, size, position(화면 높이 비율 0.12~0.79), color를 변경할 수 있다. 긴 글자는 화면 폭에 맞춰 작아진다. 잠긴 대사 내용과 화자 변경은 plan과 apply에 --confirmed가 필요하다.
+- 컷 단위로는 cue 키를 생략하고 camera, anchor, blur, gain, mute를 변경한다. gain 또는 mute는 전체 오디오 믹스를 다시 처리할 수 있다. 컷 추가와 순서, 길이 변경은 편집표를 새로 구성하고 별도의 snapshot으로 시작한다.
+- verify는 요청 대상 컷 밖의 디코딩 프레임과 오디오를 비교한다. 대상 컷 내부의 픽셀 영역 단위 검사는 제공하지 않는다. 렌더링 결과와 보고서, 프로젝트 버전이 서로 일치해야 한다.
+- pack은 원본 파일과 원음 캐시를 제외하고 설정과 출력용 영상 조각을 보관한다. 이 묶음은 비공개다. 신뢰하는 본인 작업 파일만 복원한다. restore가 알려준 위치에 해시가 일치하는 원본을 놓은 뒤 project.json을 사용한다. 이전 버전으로 돌아가려면 그 시점의 JSON에서 새로 분기한다.
