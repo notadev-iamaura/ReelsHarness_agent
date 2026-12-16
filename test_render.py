@@ -143,3 +143,96 @@ def regression():
 
 if __name__ == "__main__":
     regression()
+
+
+def planning():
+    from PIL import Image
+    import storyboard as sb
+    import copy
+
+    def reject(fn):
+        try:
+            fn()
+        except ValueError:
+            return
+        raise AssertionError("expected preflight rejection")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-nostdin",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=360x640:rate=30:duration=1",
+                "-f",
+                "lavfi",
+                "-i",
+                "anullsrc=r=24000:cl=mono:d=1",
+                "-c:v",
+                "libx264",
+                "-c:a",
+                "aac",
+                str(root / "a.mp4"),
+            ],
+            check=True,
+        )
+        Image.new("RGB", (321, 243), "#42809A").save(root / "b.jpg")
+        p = sb.index(root / "inventory.json", [root / "a.mp4", root / "b.jpg"])
+        p["subject"] = "테스트 촬영"
+        p["sources"]["S01"]["scene"] = "영상"
+        p["sources"]["S02"]["scene"] = "사진"
+        reject(lambda: sb.confirm(p, root))
+        p["sources"]["S01"]["speech"] = "use"
+        reject(lambda: sb.confirm(p, root))
+        p["dialogue"]["q"] = dict(source="S01", start=0.1, end=0.5, status="uncertain")
+        assert sb.confirm(p, root) == ["q"]
+        reject(lambda: sb.checkboards(p, root))
+        p["sources"]["S01"].update(speech="skip", reason="체험단 현장음")
+        p["dialogue"] = {}
+        p["recommend"] = "B"
+        beats = [
+            dict(
+                source=s,
+                at=t,
+                seconds=1,
+                action="장면 확인",
+                label="화면",
+                copy="정보 자막",
+            )
+            for s, t in [("S01", 0.1), ("S02", 0), ("S01", 0.7)]
+        ]
+        for i, k in enumerate("ABC"):
+            p["options"].append(
+                dict(
+                    id=k,
+                    title="기획 " + k,
+                    angle="시점 " + k,
+                    ending="끝",
+                    beats=copy.deepcopy(beats[i:] + beats[:i]),
+                )
+            )
+        bad = copy.deepcopy(p)
+        bad["options"].pop()
+        reject(lambda: sb.checkboards(bad, root))
+        bad = copy.deepcopy(p)
+        bad["options"][0]["beats"][0]["at"] = 3
+        reject(lambda: sb.checkboards(bad, root))
+        sb.put(root / "ready.json", p)
+        sb.export(root / "ready.json", root / "boards")
+        assert (root / "boards/storyboards.pdf").stat().st_size > 1024
+        sb.choose(root / "boards/review.json", "B", root / "selected.json")
+        r = sb.seed(root / "selected.json", root / "raw.json")
+        assert r["choice"] == "B" and len(r["sources"]) == 2
+        assert sb.get(root / "raw.json")["clips"][0]["end"] >= 0.96
+        print(
+            "PASS mixed media, dialogue check, three boards, selection and photo seed"
+        )
+
+
+if __name__ == "__main__":
+    planning()

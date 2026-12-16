@@ -17,3 +17,4 @@
 !/.github/workflows/
 /.github/workflows/*
 !/.github/workflows/check.yml
+!/storyboard.py

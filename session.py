@@ -16,6 +16,7 @@ FILES = [
     "session.py",
     "agent.py",
     "pack.py",
+    "storyboard.py",
 ]
 
 
