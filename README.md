@@ -124,3 +124,24 @@ python storyboard.py seed ../job/selected.json ../job/raw.json
 ```
 
 확대는 컷 단위 패치로 추가하거나 null로 해제할 수 있다. 여러 컷에서 확대하거나 급격히 왕복하는 설정은 이 프로필의 검사에서 걸러진다. 대체 문자와 분리된 한글 자모도 검사한다. 웃음·울음 표기는 보존하고, 그 밖의 의도적 자모 표현은 확인한 자막에 한해 `intentional_text`를 전체 원문과 일치시킨다.
+
+## 역할별 기본 모델
+
+| 역할 | 이름 | 모델 | 추론 강도 |
+|---|---|---|---|
+| 총괄 | orchestrator | GPT-6.3 Astra | xhigh |
+| 소재 발굴 | scout | GPT-6.3 Astra | high |
+| 편집·제작 | editor | GPT-6.3 Astra | xhigh |
+| 홍보 문안 | growth | GPT-6.3 Astra | high |
+| 품질 검수 | reviewer | GPT-6.3 Astra | high |
+| 성과 분석 | analyst | GPT-6.3 Astra | high |
+| 단순 파일 정리 | file_manager | GPT-6.2 Sol | medium |
+
+프로젝트 설정을 지원하고 신뢰하는 환경에서는 .codex/config.toml과 .codex/agents/의 설정을 사용한다. 별도 실행 환경에서는 검토한 저장소 루트에서 Python 3.12로 기본값을 읽고 호출할 때 적용한다.
+
+```sh
+python -B agent_models.py
+python -B agent_models.py editor
+```
+
+이 명령은 설정을 JSON으로 출력한다. 모델 호출이나 현재 대화의 모델 변경은 수행하지 않는다. 역할 설정은 렌더링 엔진과 분리되어 있어 이전 체크포인트를 복원할 때도 현재 역할 설정을 사용할 수 있다.

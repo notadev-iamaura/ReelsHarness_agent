@@ -18,3 +18,17 @@
 /.github/workflows/*
 !/.github/workflows/check.yml
 !/storyboard.py
+
+# Reviewed project defaults and role definitions only.
+!/.codex/
+/.codex/*
+!/.codex/agents/
+/.codex/agents/*
+!/.codex/config.toml
+!/.codex/agents/scout.toml
+!/.codex/agents/editor.toml
+!/.codex/agents/growth.toml
+!/.codex/agents/reviewer.toml
+!/.codex/agents/analyst.toml
+!/.codex/agents/file_manager.toml
+!/agent_models.py

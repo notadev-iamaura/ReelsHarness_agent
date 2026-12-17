@@ -1,0 +1,5 @@
+name = "growth"
+description = "릴스와 쇼츠의 홍보 문안"
+model = "gpt-6.3-astra"
+model_reasoning_effort = "high"
+developer_instructions = "확인된 장면과 발화를 바탕으로 요청한 플랫폼의 제목, 설명, 해시태그를 작성한다. 시간 안내는 최종본과 확인한다. 문안만 반환하며 게시하거나 전송하지 않는다."
