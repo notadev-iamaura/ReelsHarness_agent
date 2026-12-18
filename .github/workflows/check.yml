@@ -28,3 +28,5 @@ jobs:
           python session.py "$GITHUB_WORKSPACE" "$RUNNER_TEMP/reels"
       - name: Test discovery policy and synthetic previews
         run: python -B test_discovery.py
+      - name: Test metadata-only iCloud adapter
+        run: python -B test_icloud_batch.py

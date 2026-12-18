@@ -81,3 +81,14 @@ python discovery.py "$W" reviewed "$B" "$W/ids.json"
   "ratings":{"surprise":9,"interaction":9,"relatability":7,"hook":8,"share":8,"editability":8}
 }
 ~~~
+
+## iCloud 메타데이터 수집
+
+icloud_batch.py는 기존 비공개 볼륨의 /data/icloud 세션과 .account를 사용한다. 본인 인증은 별도로 진행한다. 원본 파일 다운로드, Drive 전송, 외부 게시를 수행하지 않는다. 인증 요청이 발생하면 입력을 시도하지 않고 종료한다. 임시 세션과 원시 파일 경로는 작업 후 폐기한다. 실행 로그에 집계와 고정 오류 유형만 남긴다.
+
+- Linux x86_64, Python 3.12, 쓰기 가능한 /data 볼륨이 필요하다. 시작 시 icloudpd 1.36.2의 배포 파일 해시를 검사한다. batch_command.py는 검토한 세 파일을 포함한 Railway 시작 명령을 생성한다. 공개 저장소의 최신 코드를 실행 시 자동 로드하지 않는다.
+- /data/discovery/policy.json은 매번 다시 읽는다. 시간표는 Railway cron에서도 별도로 동기화한다. 이 파일을 바꿔도 cron 자체는 바뀌지 않는다.
+- 촬영 시각 기준으로 최근 목록을 필터링한다. 기본 300개, 범위 시작에 도달하지 못하면 최대 1,200개까지 다시 조회한다. 상한 도달과 색인 경고는 누락 가능성으로 표시하고 완료 기준을 앞당기지 않는다. 첫 수집이 계속 불완전하면 첫 조회 범위를 다시 보면서 새 항목만 추가한다.
+- /data/discovery/inventory.json의 pending은 검토 대기 목록이고 last_events는 최근 실행에서 새로 추가된 묶음의 ID다. 같은 입력을 저장 직후 다시 계산해 중복 추가가 없는지 확인한다. 실제 에이전트의 검토 완료 기록은 별도다.
+- CLI의 name-id7이 포함된 경로와 촬영 시각을 볼륨 전용 키로 HMAC 처리한다. Apple 전체 자산 ID나 콘텐츠 해시는 아니다. 이름 변경, 짧은 ID 충돌, 기간보다 오래된 촬영분의 지연 업로드는 구분이 제한된다. 스크린샷은 전용 출력 분류, 화면 녹화는 일부 표준 파일명 패턴으로 구분한다. Live Photo 동영상은 수집하지 않는다.
+- 테스트는 python -B test_icloud_batch.py 로 실행한다. 외부 연결 없이 가상 목록, 가상 세션과 프로세스로 검증한다.

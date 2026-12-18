@@ -39,3 +39,6 @@
 !/test_discovery.py
 !/discovery-requirements.txt
 !/DISCOVERY.md
+!/icloud_batch.py
+!/batch_command.py
+!/test_icloud_batch.py
