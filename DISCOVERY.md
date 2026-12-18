@@ -1,0 +1,83 @@
+# 소재 발굴 기준 운영
+
+수집기가 넘긴 비공개 자료 목록을 작게 나누고, 검토한 영상과 사진은 다음 배치에서 건너뛴다. 검토할 장면과 대사는 에이전트가 판단한다. 이 모듈은 iCloud와 Drive에 접속하거나 모델·예약·게시 작업을 실행하지 않는다. 원본과 작업 폴더는 Git 저장소 밖에 둔다. 실행은 Linux와 Python 3.12, 미리보기는 FFmpeg와 FFprobe가 필요하다.
+
+## 대화로 바꾸기
+
+에이전트는 사용자의 요청을 아래 항목으로 변환하고 비공개 설정을 바꾼다. 사용자에게 JSON 편집을 맡기지 않는다. 설정 변경은 다음 배치부터 적용한다. 이미 시작한 배치에는 생성 시점의 설정과 해시가 남는다.
+
+| 요청 예시 | 변경할 키와 기본값 |
+|---|---|
+| 같은 장소에서 15분까지 묶자 | group_gap_minutes 10 |
+| 최근 이틀만 겹쳐서 보자 | overlap_hours 72 |
+| 첫 실행은 일주일만 보자 | first_days 7 |
+| 일요일에 일주일치 누락 확인 | recheck_weekday 7, recheck_days 7 |
+| 사진도 후보에 넣자 | include_photos true |
+| 화면 녹화도 보자 | exclude 배열에서 screen_recording 제거. 기본값은 screenshot, screen_recording, live_motion |
+| 영상당 다섯 장을 보자 | frames_per_video 3, thumbnail_width 360 |
+| 말소리 감지를 덜 엄격하게 하자 | vad_level 1, 범위 0~3, 클수록 엄격 |
+| 정밀 검토는 상위 세 건까지 | review_limit 5, minimum_score 70, priority_score 85 |
+| 형제 교감 비중을 높이자 | weights에서 interaction 등을 조정해 합계를 100으로 유지 |
+| 오후 수집 목표를 바꾸자 | timezone Asia/Seoul, batch_times 13:30 및 20:30. 외부 예약에는 따로 적용해야 한다 |
+
+저장소 기본값은 discovery.json이다. 작업별로 W/policy.json이 우선한다. 변경 예시로 비공개 patch.json에 아래처럼 변경분만 담는다.
+
+~~~json
+{"group_gap_minutes":15,"review_limit":3,"weights":{"interaction":25,"surprise":20}}
+~~~
+
+~~~sh
+python -m pip install -r discovery-requirements.txt
+python -B test_discovery.py
+W=../private-discovery
+python discovery.py "$W" show
+python discovery.py "$W" update "$W/patch.json"
+python discovery.py "$W" show
+# 필요한 경우 update 결과의 previous 값을 사용한다.
+python discovery.py "$W" restore "$PREVIOUS"
+~~~
+
+update는 규칙을 검증하고 이전 설정을 policies에 보관한 뒤 원자적으로 교체한다. 유효하지 않은 변경은 적용하지 않는다. 설정에 계정명, 인증정보, URL, 명령문을 넣지 않는다.
+
+## 수집기와의 연결 규격
+
+1. window로 조회 기간을 구한다. 시간에는 UTC 오프셋을 포함한다. 수집기는 해당 범위까지 페이지를 읽고, 누락 가능성이나 색인 경고가 있으면 complete를 false로 둔다. 최근 N개만 읽고 기간 전체를 확인했다고 표시하지 않는다.
+2. 자산별로 안정적인 id, captured_at, kind를 담는다. 선택 항목은 added_at, revision, sha256, tags, favorite, audio다. 수정된 원본의 revision을 바꾼다. 정보가 없는 태그는 추정하지 않는다. 즐겨찾기는 참고용이다. 늦게 들어온 항목은 추가 시각이 있으면 포함하되 촬영 시각으로 묶는다.
+3. plan은 설정과 함께 신규 항목을 batches 폴더에 저장한다. 이전 검토 건은 같은 사건의 context에만 둔다. 인접 시각 차이가 기준 이하일 때 묶고 다른 사건은 검토자가 나눈다. 파일 길이·밝기·움직임으로 탈락시키지 않는다.
+
+~~~json
+{
+  "from":"2026-01-01T20:30:00+09:00",
+  "until":"2026-01-08T20:30:00+09:00",
+  "complete":false,
+  "assets":[
+    {"id":"v1","revision":"1","captured_at":"2026-01-08T17:00:00+09:00","kind":"video","audio":true},
+    {"id":"p1","captured_at":"2026-01-08T17:04:00+09:00","kind":"photo","tags":[]}
+  ]
+}
+~~~
+
+~~~sh
+python discovery.py "$W" window
+python discovery.py "$W" plan "$W/manifest.json"
+# B에는 plan이 출력한 batch 값을 사용한다.
+python discovery.py "$W" preview "$B" "$W/paths.json"
+python discovery.py "$W" rank "$B" "$W/reviews.json"
+python discovery.py "$W" reviewed "$B" "$W/ids.json"
+~~~
+
+## 원본 검토와 순위
+
+- paths.json은 이미 접근이 허용된 파일만 참조한다. 예시로 {"v1":"input/clip.mp4","p1":"input/still.jpg"}를 사용한다. 경로는 이 파일이 있는 폴더 하위로 한정한다. 미리보기는 batches/B/preview_key 폴더에 저장한다. 실패한 항목은 재시도 표시를 남긴다.
+- 사진 한 장 또는 영상의 등간격 대표 프레임, 길이, 가로세로, 오디오 유무, SHA-256을 확인한다. 첫 오디오 트랙의 WebRTC VAD 발화 후보는 review.json의 voice_ms에 밀리초로 기록한다. 자동 전사가 아니다. 음성 후보가 비었거나 도구가 실패해도 대사 검토를 생략하지 않는다. 소리와 맥락을 확인한 다음 평가한다.
+- reviews.json은 event 값을 키로 삼는다. 각 값의 예시는 아래와 같다. 사람이든 에이전트든 실제 검토를 마친 뒤에만 표시한다. 사생활 검토를 통과하지 않았거나 원음 확인이 필요하지만 끝내지 못한 사건은 보류한다. 제외 판정은 자동 게시 승인이 아니다.
+- 점수는 반전, 교감, 공감, 도입, 공유, 편집 가능성 각 0~10점에 설정한 가중치를 적용해 100점으로 환산한다. rank는 해당 배치 기준을 유지한다. rerank는 같은 인자에 현재 평가 비중, 컷과 정밀 검토 상한만 반영한다. 기존 파일과 점수표는 보존한다. 선정 후 원본 확인과 세 가지 기획안은 기존 storyboard.py 절차를 따른다.
+- ids.json은 실제 경량 검토를 마친 자산 ID 배열이다. 예를 들어 ["v1","p1"]을 쓴다. 계획과 미리보기만으로 완료 처리하지 않는다. 목록이 불완전해도 개별 검토 이력은 남긴다. 기간 전체와 대상 검토가 모두 확인돼야 through가 전진한다. gap이 true면 기간 밖 누락 여부를 별도로 확인한다. 범위를 자동으로 무제한 확장하지 않는다. 동일 내용 중복은 SHA-256이 양쪽에 있을 때 감지한다.
+
+~~~json
+{
+  "privacy_safe":true,
+  "audio_checked":true,
+  "ratings":{"surprise":9,"interaction":9,"relatability":7,"hook":8,"share":8,"editability":8}
+}
+~~~

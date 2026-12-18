@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "timezone": "Asia/Seoul",
+  "batch_times": ["13:30", "20:30"],
+  "first_days": 7,
+  "overlap_hours": 72,
+  "recheck_weekday": 7,
+  "recheck_days": 7,
+  "group_gap_minutes": 10,
+  "include_photos": true,
+  "exclude": ["screenshot", "screen_recording", "live_motion"],
+  "frames_per_video": 3,
+  "thumbnail_width": 360,
+  "vad_level": 1,
+  "review_limit": 5,
+  "minimum_score": 70,
+  "priority_score": 85,
+  "weights": {
+    "surprise": 25,
+    "interaction": 20,
+    "relatability": 15,
+    "hook": 15,
+    "share": 15,
+    "editability": 10
+  }
+}

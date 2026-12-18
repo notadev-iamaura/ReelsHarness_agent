@@ -32,3 +32,10 @@
 !/.codex/agents/analyst.toml
 !/.codex/agents/file_manager.toml
 !/agent_models.py
+
+# Generic discovery code only. Never track policy overrides or jobs.
+!/discovery.json
+!/discovery.py
+!/test_discovery.py
+!/discovery-requirements.txt
+!/DISCOVERY.md
