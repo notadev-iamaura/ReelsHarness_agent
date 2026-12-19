@@ -306,6 +306,8 @@ def validate(p, root):
             )
             tracks[track] = q["end"]
             seen.add(q["id"])
+    from continuity import validate_project
+    validate_project(p, files)
     return files
 
 
@@ -922,7 +924,7 @@ def render(p, root, out, width, clean):
             }
             if (not clean and c["cues"]) or diary(p["style"]):
                 layers.update(cues=c["cues"], style=p["style"])
-            key = digest([report["engine"], src["sha256"], width, layers])
+            key = digest([report["engine"], src["sha256"], width, clean, layers])
             file = cache / (key + ".mp4")
             reuse = file.exists()
             if not reuse:
@@ -1015,6 +1017,9 @@ def main():
         check(len(found) == 1, "cue not found")
         q = found[0]
         check(not q.get("locked") or args.confirmed, "confirmed dialogue is locked")
+        if args.confirmed:
+            from continuity import confirm_edits
+            confirm_edits(p, [dict(cue=key, field="text", before=q["text"], after=value)])
         q["text"] = value
         validate(p, root)
         args.out.write_text(

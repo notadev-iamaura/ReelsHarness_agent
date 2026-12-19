@@ -4,7 +4,8 @@ import argparse, json, math, sys, tempfile, subprocess, re, io
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageOps, UnidentifiedImageError
 import cv2 as cv
-from reel import check, sha, srcinfo, digest, FONT
+from reel import check, sha, srcinfo, digest, FONT, validate
+from continuity import beat_ids, make_draft, pixels
 
 
 def get(f):
@@ -112,10 +113,13 @@ def checkboards(p, root):
         req(o["angle"])
         req(o["ending"])
         check(3 <= len(o["beats"]) <= 5, "use 3 to 5 moments")
+        beat_ids(o)
         refs = []
         total = 0
         for b in o["beats"]:
             s = p["sources"][b["source"]]
+            for box in b.get("blur", []):
+                pixels(box, s["width"], s["height"])
             t = b["at"]
             duration = b["seconds"]
             check(
@@ -207,7 +211,7 @@ def clock(sec):
     milliseconds = math.floor(sec * 1000 + 1e-8)
     m, v = divmod(milliseconds, 60000)
     fraction = f"{v % 1000:03}".rstrip("0")
-    return f"{m:02}:{v//1000:02}" + ("." + fraction if fraction else "")
+    return f"{m:02}:{v // 1000:02}" + ("." + fraction if fraction else "")
 
 
 def page(p, root, o):
@@ -249,7 +253,7 @@ def page(p, root, o):
     tag = "추천  ·  " if p["recommend"] == o["id"] else ""
     d.text(
         (1147, 52),
-        f'{tag}{o["id"]}안    /    {total:g}초',
+        f"{tag}{o['id']}안    /    {total:g}초",
         font=font(32),
         fill=accent,
         anchor="rt",
@@ -274,7 +278,7 @@ def page(p, root, o):
         line(
             548,
             y + 39,
-            f'{at:g}–{at+b["seconds"]:g}초     {b["label"]}',
+            f"{at:g}–{at + b['seconds']:g}초     {b['label']}",
             30,
             accent,
             True,
@@ -330,25 +334,26 @@ def choose(path, name, out):
     p = ticket["brief"]
     check(ticket["state"] == "choose" and ticket["id"] == digest(p), "review changed")
     option = next(o for o in p["options"] if o["id"] == name)
-    put(
-        out,
-        dict(
-            state="selected",
-            id=ticket["id"],
-            choice=name,
-            option=option,
-            dialogue=p["dialogue"],
-            sources=p["sources"],
-        ),
+    sel = dict(
+        state="selected",
+        id=ticket["id"],
+        choice=name,
+        option=option,
+        dialogue=p["dialogue"],
+        sources=p["sources"],
     )
+    sel["selection_sha256"] = digest(sel)
+    put(out, sel)
     return dict(state="selected", choice=name)
 
 
 def seed(choice, out):
-    """Build project sources after selection. The agent supplies the precise cuts."""
+    """Compile an editable, source-anchored timeline from the chosen moments."""
     import start
 
     sel = get(choice)
+    if "selection_sha256" in sel:
+        check(sel.pop("selection_sha256") == digest(sel), "selection changed")
     check(
         sel.get("state") == "selected" and sel["choice"] == sel["option"]["id"],
         "choose an option first",
@@ -426,8 +431,8 @@ def seed(choice, out):
             p = get(tmpfile)
         finally:
             tmpfile.unlink()
-    p["title"] = sel["option"]["title"]
-    p["planning"] = dict(board=sel["id"], choice=sel["choice"], sources=mapping)
+    make_draft(p, sel, mapping)
+    validate(p, root)
     put(out, p)
     return p["planning"]
 

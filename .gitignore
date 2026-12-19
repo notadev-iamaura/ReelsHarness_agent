@@ -42,3 +42,10 @@
 !/icloud_batch.py
 !/batch_command.py
 !/test_icloud_batch.py
+
+# Revisions and approved storyboard constraints
+!/scope.py
+!/continuity.py
+!/test_continuity.py
+!/test_scope.py
+!/test_cache.py

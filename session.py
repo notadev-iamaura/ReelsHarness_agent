@@ -17,6 +17,8 @@ FILES = [
     "agent.py",
     "pack.py",
     "storyboard.py",
+    "continuity.py",
+    "scope.py",
 ]
 
 

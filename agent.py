@@ -5,6 +5,8 @@ from pathlib import Path
 import reel
 from reel import check, digest, sha, frames, validate, FPS
 from verify import media
+from scope import verify_cues
+from continuity import confirm_edits
 
 ENGINE = sha(Path(reel.__file__))
 VIS = {"camera", "blur", "anchor", "reaction", "settle", "heart"}
@@ -153,6 +155,8 @@ def plan(p, patch, root, confirmed=False):
             )
             obj[k] = v
     check(diff, "empty change")
+    if confirmed:
+        confirm_edits(q, diff)
     validate(q, root)
     for c in q["clips"]:
         if any(o["clip"] == c["id"] for o in diff):
@@ -179,6 +183,7 @@ def audit(a, b, left, right):
             obj = lookup(obj["cues"], op["cue"])
         check(obj.get(op["field"]) == op["before"], "incorrect before value")
         obj[op["field"]] = op["after"]
+    confirm_edits(q, d)
     check(projectid(q) == projectid(b), "unreported project edits")
     reports = []
     for proj, f in [(a, left), (b, right)]:
@@ -208,12 +213,16 @@ def audit(a, b, left, right):
         if n:
             changed[c["id"]] = n
         first = stop
+    check(not allowed.difference(changed), "no visible change for requested clip")
+    cue_checks = verify_cues(a, b, d, left, right, reports[0]["width"], x, y)
+    protected += sum(item["protectedFrames"] for item in cue_checks.values())
     same_audio = media(left, "a") == media(right, "a")
     check(same_audio or scope["remix"], "unexpected audio change")
     return dict(
         frames=len(x),
         protectedFrames=protected,
         changedFramesByClip=changed,
+        cueScope=cue_checks,
         decodedAudioIdentical=same_audio,
         remix=scope["remix"],
         videoScope=scope["video"],
