@@ -1,0 +1,6 @@
+interface:
+  display_name: "영상편집봇"
+  short_description: "릴스와 쇼츠를 기획하고 편집부터 검수와 게시 성과 분석까지 진행합니다"
+  default_prompt: "$edit-reels 로 실제 대사와 반응을 살린 세로 영상을 기획하고 편집 후 수정용 체크포인트도 저장해줘."
+policy:
+  allow_implicit_invocation: true

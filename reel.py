@@ -3,6 +3,7 @@
 import argparse, json, sys, shutil, hashlib, math, os, re, subprocess as sp, tempfile, time, wave
 from pathlib import Path
 from fractions import Fraction
+import provenance
 import cv2 as cv
 import numpy as np
 from PIL import Image, ImageFont, ImageDraw, ImageFilter
@@ -286,6 +287,10 @@ def validate(p, root):
                 )
                 check(34 <= q.get("size", sty["size"]) <= 115, "bad caption size")
             style = q["style"]
+            if p.get("dialogue_policy", {}).get("labels") == "all":
+                if style == "line" or (style in ("lyric", "focus") and q.get("speaker")):
+                    check(q.get("speaker") and q.get("show_label", True),
+                          "speaker label required " + q["id"])
             track = "top" if style in ("title", "aside") else "bottom"
             check(
                 q["id"] not in seen
@@ -346,8 +351,8 @@ def diary_overlay(q, sty, width):
     """Typeset one breath group per cue in new family projects.
 
     Use two title lines (context, then headline), immediate on the first
-    frame and fade_out for a soft exit. Set show_label=False on continuing
-    lines without losing speaker metadata. A time-of-night mark and a
+    frame and fade_out for a soft exit. Use the active profile for recurring
+    speaker labels. A time-of-night mark and a
     monochrome night tone are opt-in. Keep the last reaction uncaptioned.
     Use settle for a slow final push with a hold instead of a return zoom.
     """
@@ -908,6 +913,8 @@ def render(p, root, out, width, clean):
     check(out.suffix.lower() == ".mp4" and not out.exists(), "choose a new .mp4 output")
     report = {
         "engine": sha(Path(__file__)),
+        "environment": provenance.environment(FONT),
+        "sourceSizes": {name: src["path"].stat().st_size for name, src in files.items()},
         "project": digest(p),
         "width": width,
         "clean": clean,
@@ -924,7 +931,10 @@ def render(p, root, out, width, clean):
             }
             if (not clean and c["cues"]) or diary(p["style"]):
                 layers.update(cues=c["cues"], style=p["style"])
-            key = digest([report["engine"], src["sha256"], width, clean, layers])
+            key = digest([
+                report["engine"], report["environment"]["fingerprint"],
+                src["sha256"], width, clean, layers,
+            ])
             file = cache / (key + ".mp4")
             reuse = file.exists()
             if not reuse:

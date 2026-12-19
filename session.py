@@ -19,6 +19,11 @@ FILES = [
     "storyboard.py",
     "continuity.py",
     "scope.py",
+    "provenance.py",
+    "workflow.py",
+    "quality.py",
+    "handoff.py",
+    "preferences.py",
 ]
 
 

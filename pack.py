@@ -1,9 +1,18 @@
 """Save private checkpoint plus reusable, rendered video segments. Excludes raw sources."""
 
-import argparse, json, tempfile, zipfile, hashlib, re
+import argparse
+import hashlib
+import json
+import os
+import re
+import sys
+import tempfile
+import zipfile
 from pathlib import Path
-from agent import load, read, ENGINE
-from reel import sha, digest, check, validate
+
+import provenance
+from agent import ENGINE, load, read
+from reel import FONT, check, digest, sha, validate
 
 
 def pack(project, video, out):
@@ -52,8 +61,78 @@ def pack(project, video, out):
     )
 
 
-def restore(archive, folder):
-    check(not folder.exists(), "restore to a new directory")
+def candidates(root, sources):
+    # Try the exact path(s) first, even when the directory contains many files.
+    for item in sources.values():
+        path = root / item["file"]
+        if path.is_file() and path.resolve() == path:
+            yield path
+    # Only search a bounded, explicitly selected source folder. Ignore
+    # hidden/linked folders, including the temporary restore directory.
+    pending = [(root, 0)]
+    budget = 2048
+    while pending and budget:
+        folder, depth = pending.pop()
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if not budget:
+                    return
+                budget -= 1
+                if entry.name.startswith(".") or entry.is_symlink():
+                    continue
+                if entry.is_file():
+                    yield Path(entry.path)
+                elif depth < 3 and entry.is_dir():
+                    pending.append((Path(entry.path), depth + 1))
+
+
+def reconnect(folder, sources, approved, sizes):
+    root = approved.resolve(strict=True)
+    check(root.is_dir(), "choose a source directory")
+    needed = {src["sha256"] for src in sources.values()}
+    known = {sizes.get(key) for key in sources}
+    found, inspected = {}, set()
+    for path in candidates(root, sources):
+        if path in inspected:
+            continue
+        if None not in known and path.stat().st_size not in known:
+            continue
+        if len(inspected) >= len(sources) + 128:
+            break
+        inspected.add(path)
+        value = sha(path)
+        if value in needed:
+            found[value] = path
+            if found.keys() == needed:
+                break
+    missing = [key for key, src in sources.items() if src["sha256"] not in found]
+    check(
+        not missing,
+        "matching source(s) missing in bounded search: " + ", ".join(missing),
+    )
+    copied = {}
+    for src in sources.values():
+        target, expected = folder / src["file"], src["sha256"]
+        if target in copied:
+            check(copied[target] == expected, "inconsistent source paths")
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        # Do not trust an original to remain unchanged after discovery.
+        digest = hashlib.sha256()
+        with found[expected].open("rb") as file, target.open("xb") as out:
+            while block := file.read(1 << 20):
+                digest.update(block)
+                out.write(block)
+        check(digest.hexdigest() == expected, "source changed during restore")
+        copied[target] = expected
+
+
+def restore(archive, folder, sources=None, strict_env=False):
+    check(
+        not folder.is_symlink()
+        and (not folder.exists() or (folder.is_dir() and not any(folder.iterdir()))),
+        "restore to a new or empty directory",
+    )
     with zipfile.ZipFile(archive) as z:
         check(sum(x.file_size for x in z.infolist()) < 2**31, "archive too large")
         m = json.loads(z.read("manifest.json"))
@@ -66,9 +145,10 @@ def restore(archive, folder):
             and set(z.namelist()) == set(m) | {"manifest.json"},
             "unexpected entries",
         )
-        with tempfile.TemporaryDirectory(dir=folder.parent) as d:
+        with tempfile.TemporaryDirectory(dir=folder.parent, prefix=".restore-") as d:
             base = Path(d) / "job"
-            (base / ".cache").mkdir(parents=True)
+            base.mkdir(mode=0o700)
+            (base / ".cache").mkdir(mode=0o700)
             for name, h in m.items():
                 check(
                     name in ("project.json", "render.report.json", "release.json")
@@ -81,10 +161,30 @@ def restore(archive, folder):
                         out.write(buf)
                 check(h == sha(path), "archive checksum mismatch")
             p = load(base / "project.json")
+            report = read(base / "render.report.json")
             check(
-                digest(p) == read(base / "render.report.json")["project"],
-                "wrong project",
+                digest(p) == report["project"] and report["engine"] == ENGINE,
+                "wrong project or renderer",
             )
+            check(
+                not report.get("clean")
+                and [s["id"] for s in report["shots"]] == [c["id"] for c in p["clips"]]
+                and {f".cache/{s['hash']}.mp4" for s in report["shots"]}
+                == {name for name in m if name.startswith(".cache/")},
+                "rendered segments do not match project",
+            )
+            mismatch = provenance.compare(report.get("environment"), FONT)
+            if mismatch:
+                message = "render environment differs: " + ", ".join(mismatch)
+                check(not strict_env, message)
+                print(message, file=sys.stderr)
+            if "release.json" in m:
+                release = read(base / "release.json")
+                check(
+                    release.get("engine") == ENGINE
+                    and re.fullmatch(r"[0-9a-f]{40}", release.get("commit", "")),
+                    "wrong release",
+                )
             for s in p["sources"].values():
                 rel = Path(s["file"])
                 check(
@@ -95,6 +195,8 @@ def restore(archive, folder):
                     and not (base / rel).exists(),
                     "invalid source location",
                 )
+            if sources is not None:
+                reconnect(base, p["sources"], sources, report.get("sourceSizes", {}))
             base.rename(folder)
     return p["sources"]
 
@@ -108,10 +210,18 @@ if __name__ == "__main__":
     get = sub.add_parser("restore")
     for name in ["archive", "folder"]:
         get.add_argument(name, type=Path)
+    get.add_argument(
+        "--sources", type=Path, help="approved originals folder for hash matching"
+    )
+    get.add_argument(
+        "--strict-env",
+        action="store_true",
+        help="require the original rendering environment",
+    )
     a = ap.parse_args()
     data = (
         pack(a.project, a.video, a.out)
         if a.task == "pack"
-        else restore(a.archive, a.folder)
+        else restore(a.archive, a.folder, a.sources, a.strict_env)
     )
     print(json.dumps(data, indent=2, ensure_ascii=False))

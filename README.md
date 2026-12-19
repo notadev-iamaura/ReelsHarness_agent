@@ -60,7 +60,7 @@ python reel.py ../job/v1.json --edit line1 '반가워요' -o ../job/v2.json
 python reel.py ../job/v2.json -o ../job/revision.mp4
 ```
 
-locked가 true인 문구에는 --confirmed가 필요하다. --clean은 자막과 이름표를 생략한다. 전체 영상은 컷 단위로 다시 합치며 음성은 매번 처리한다. 새 출력 파일명을 사용한다. .cache에는 영상과 음성이 포함된다. 프로젝트, 원본, 캐시, 보고서, 자막, 로그는 비공개로 보관한다.
+locked가 true인 문구에는 --confirmed가 필요하다. --clean은 자막과 이름표를 생략한다. 전체 영상은 컷 단위로 다시 합친다. 새 출력 파일명을 사용한다. .cache에는 영상과 음성이 포함된다. 프로젝트, 원본, 캐시, 보고서, 자막, 로그는 비공개로 보관한다.
 
 ## 대화형 에이전트에서 사용하는 체크포인트
 
@@ -89,7 +89,7 @@ python pack.py restore ../job/private.zip ../restored
 
 - 자막 단위로 text, speaker, style, start, end, size, position(화면 높이 비율 0.12~0.79), color를 변경할 수 있다. 긴 글자는 화면 폭에 맞춰 작아진다. 잠긴 대사 내용과 화자 변경은 plan과 apply에 --confirmed가 필요하다.
 - 컷 단위로는 cue 키를 생략하고 camera, anchor, blur, gain, mute를 변경한다. gain 또는 mute는 전체 오디오 믹스를 다시 처리할 수 있다. 컷 추가와 순서, 길이 변경은 편집표를 새로 구성하고 별도의 snapshot으로 시작한다.
-- verify는 요청 대상 컷 밖의 디코딩 프레임과 오디오를 비교한다. 대상 컷 내부의 픽셀 영역 단위 검사는 제공하지 않는다. 렌더링 결과와 보고서, 프로젝트 버전이 서로 일치해야 한다.
+- verify는 요청 대상 컷 밖의 디코딩 프레임과 오디오를 비교한다. 자막만 수정한 컷은 자막의 노출 시간과 글자 영역 밖도 압축 오차를 감안해 검사한다. 구도나 효과를 함께 바꾼 컷은 수동 대조가 필요하다. 렌더링 결과와 보고서, 프로젝트 버전이 서로 일치해야 한다.
 - pack은 원본 파일과 원음 캐시를 제외하고 설정과 출력용 영상 조각을 보관한다. 이 묶음은 비공개다. 신뢰하는 본인 작업 파일만 복원한다. restore가 알려준 위치에 해시가 일치하는 원본을 놓은 뒤 project.json을 사용한다. 이전 버전으로 돌아가려면 그 시점의 JSON에서 새로 분기한다.
 
 ## 원본 확인부터 세 가지 시안까지
@@ -110,7 +110,7 @@ python storyboard.py seed ../job/selected.json ../job/raw.json
 - 원본은 기획 파일과 같은 폴더 또는 그 아래에 둔다. scan은 영상 길이, 크기, 오디오 유무, 사진 방향, 해시를 기록한다. scene에는 실제 장면을 적는다. 음성이 없는 소스는 none을 유지한다. 오디오가 있어도 대사 자막이 필요 없으면 skip과 reason을 적는다. 사용하려면 use를 지정한다.
 - dialogue는 ID로 찾는 객체다. 한 항목에 source, start, end, speaker, text, status를 둔다. 시간은 원본 초 단위다. checked는 직접 확인한 문구, confirmed는 사용자가 확정한 문구, uncertain은 확인 필요, omit은 사용하지 않을 구간이다. 미확정 항목은 check에서 review로 반환한다. 미확정이나 생략한 대사는 보드에 인용할 수 없다.
 - options는 id가 A, B, C인 세 항목이다. 각각 title, angle, ending, beats를 채우고 recommend에 한 ID를 적는다. 각 장면은 source, at(원본 초, 사진은 0), seconds(예상 편집 길이), label, action, quote(검수한 대사 ID) 또는 copy(편집 문구)를 쓴다. crop과 blur는 선택 사항이다. crop은 0~1 비율의 [x,y,폭,높이], blur는 해당 사각형의 배열이다. 최종 영상의 픽셀 좌표와 단위가 다르다.
-- boards는 세 JPG와 3쪽 PDF, 비공개 review.json을 만든다. 화면 가림을 확인하고 해당 기획 파일을 결과와 함께 비공개로 보관한다. choose는 선택한 안의 문구·출처를 유지한다. seed는 선택안의 소스와 기획 ID를 연결하고 사진은 무음 MP4로 준비한다. 에이전트가 이 편집표에서 실제 컷과 자막을 구성한다. 사진에서 파생한 무음 영상도 향후 동일한 원본 해시 복원을 위해 비공개로 유지한다.
+- boards는 세 JPG와 3쪽 PDF, 비공개 review.json을 만든다. 화면 가림을 확인하고 해당 기획 파일을 결과와 함께 비공개로 보관한다. choose는 선택한 안의 문구·출처를 유지한다. seed는 선택한 장면별 편집 초안과 자막, 가림 영역을 생성하고 사진은 무음 MP4로 준비한다. 에이전트가 실제 구간과 연출을 다듬는다. 사진에서 파생한 무음 영상도 향후 동일한 원본 해시 복원을 위해 비공개로 유지한다.
 - 이전 체크포인트의 부분 수정은 위의 inspect, plan, apply, verify를 사용한다. 이미 결정된 편집 방향은 변경하지 않는다.
 
 ## 가족 대화 영상

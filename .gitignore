@@ -49,3 +49,31 @@
 !/test_continuity.py
 !/test_scope.py
 !/test_cache.py
+
+# Workflow and reproducibility
+!/provenance.py
+!/workflow.py
+!/quality.py
+!/handoff.py
+!/preferences.py
+!/test_restore.py
+!/test_workflow.py
+!/test_quality.py
+!/test_preferences.py
+!/WORKFLOW.md
+!/QUALITY.md
+
+# Project skill. No user settings or footage.
+!/.agents/
+/.agents/*
+!/.agents/skills/
+/.agents/skills/*
+!/.agents/skills/edit-reels/
+/.agents/skills/edit-reels/*
+!/.agents/skills/edit-reels/SKILL.md
+!/.agents/skills/edit-reels/agents/
+/.agents/skills/edit-reels/agents/*
+!/.agents/skills/edit-reels/agents/openai.yaml
+!/.agents/skills/edit-reels/references/
+/.agents/skills/edit-reels/references/*
+!/.agents/skills/edit-reels/references/*.md
