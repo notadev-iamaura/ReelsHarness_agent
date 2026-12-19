@@ -7,9 +7,21 @@ from reel import check, digest, sha, frames, validate, FPS
 from verify import media
 
 ENGINE = sha(Path(reel.__file__))
-VIS = {"camera", "blur", "anchor", "reaction"}
+VIS = {"camera", "blur", "anchor", "reaction", "settle", "heart"}
 SOUND = {"gain", "mute"}
-CUE = {"start", "end", "text", "style", "speaker", "size", "position", "color"}
+CUE = {
+    "start",
+    "end",
+    "text",
+    "style",
+    "speaker",
+    "size",
+    "position",
+    "color",
+    "show_label",
+    "immediate",
+    "fade_out",
+}
 
 
 def read(path):
@@ -45,6 +57,8 @@ def timeline(p):
                 source_time=[c["start"], c["end"]],
                 camera=c["camera"],
                 reaction=c.get("reaction"),
+                settle=c.get("settle"),
+                heart=c.get("heart"),
                 gain=c["gain"],
                 mute=c.get("mute", False),
                 blur=c.get("blur", []),
@@ -85,7 +99,7 @@ def sane(field, v):
         check(num(v), "number required")
     if field in ["text", "style", "speaker"]:
         check(isinstance(v, str), "string required")
-    if field == "mute":
+    if field in ("mute", "show_label", "immediate", "fade_out"):
         check(type(v) == bool, "boolean required")
     if field == "size":
         check(type(v) == int and 34 <= v <= 115, "size 34..115")

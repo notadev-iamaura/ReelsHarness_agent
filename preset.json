@@ -1,5 +1,7 @@
 {
   "style": {
+    "variant": "diary",
+    "diary_size": 67,
     "labels": {"A": "#91E5FF", "B": "#FFE68E"},
     "text": "#FFFDF8",
     "size": 79,

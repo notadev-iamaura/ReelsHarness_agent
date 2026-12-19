@@ -10,7 +10,7 @@ from PIL import Image, ImageFont, ImageDraw, ImageFilter
 cv.setNumThreads(2)
 FPS = 30
 HZ = 24000
-FONT = Path("/usr/share/fonts/opentype/noto")
+FONT = Path(os.environ.get("REELS_FONT_DIR") or "/usr/share/fonts/opentype/noto")
 
 
 def digest(obj):
@@ -112,6 +112,42 @@ def check_motion(p):
                 a == b,
                 "family profile uses a static base shot, use reaction for one return zoom",
             )
+        if "heart" in c:
+            check(
+                diary(p["style"]) and c is p["clips"][-1],
+                "heart belongs on the last diary shot",
+            )
+            check_heart(c)
+        if "settle" in c:
+            move = c["settle"]
+            check(
+                diary(p["style"]) and c is p["clips"][-1] and z is None,
+                "settle is for a final diary shot only",
+            )
+            check(
+                isinstance(move, dict) and set(move) == {"target", "times"},
+                "settle needs a target and times",
+            )
+            target, times = move["target"], move["times"]
+            check(
+                isinstance(target, list)
+                and len(target) == 3
+                and isinstance(times, list)
+                and len(times) == 2
+                and all(
+                    type(x) in (float, int) and math.isfinite(x) for x in target + times
+                ),
+                "bad settle coordinates",
+            )
+            start, arrive = times
+            check(
+                0 <= start
+                and arrive - start >= 1.2 - 1e-6
+                and arrive + 0.5 <= frames(c) / FPS + 1e-6
+                and 16 <= target[2] < a[2],
+                "settle needs a slow approach and at least half a second to hold",
+            )
+            moves += 1
         if z is None:
             continue
         moves += 1
@@ -149,7 +185,11 @@ def check_motion(p):
 def camera_at(c, i):
     a, b = c["camera"]
     z = c.get("reaction")
-    if z is None:
+    if "settle" in c:
+        start, arrive = c["settle"]["times"]
+        f = ease((i / FPS - start) / (arrive - start))
+        b = c["settle"]["target"]
+    elif z is None:
         f = ease(i / max(1, frames(c) - 1))
     else:
         start, arrive, leave, end = z["times"]
@@ -171,6 +211,23 @@ def validate(p, root):
     seen = set()
     sty = p["style"]
     check_motion(p)
+    if diary(sty):
+        check(
+            type(sty.get("diary_size", sty["size"])) is int
+            and 34 <= sty.get("diary_size", sty["size"]) <= 115,
+            "bad diary size",
+        )
+        check(
+            sty.get("tone", "original") in ("original", "night"),
+            "diary tone must be original or night",
+        )
+        if p.get("room_fade") is not None:
+            fade = p["room_fade"]
+            check(
+                type(fade) in (int, float)
+                and 0 <= fade < sum(frames(c) for c in p["clips"]) / FPS,
+                "room fade must start inside the output",
+            )
     check(
         34 <= sty["size"] <= 115 and 0.5 <= sty["baseline"] <= 0.79,
         "unsafe subtitle placement",
@@ -203,7 +260,7 @@ def validate(p, root):
             "camera needs start and end positions",
         )
         for x, y, w in c["camera"] + (
-            [c["reaction"]["target"]] if c.get("reaction") else []
+            [c[k]["target"] for k in ("reaction", "settle") if c.get(k)]
         ):
             check(
                 0 <= x <= file["width"]
@@ -219,6 +276,15 @@ def validate(p, root):
         tracks = {}
         for q in sorted(c["cues"], key=lambda q: q["start"]):
             caption_check(q)
+            if diary(sty):
+                check(
+                    all(
+                        type(q.get(k, False)) is bool
+                        for k in ("immediate", "fade_out", "show_label")
+                    ),
+                    "invalid label switch",
+                )
+                check(34 <= q.get("size", sty["size"]) <= 115, "bad caption size")
             style = q["style"]
             track = "top" if style in ("title", "aside") else "bottom"
             check(
@@ -260,7 +326,7 @@ def write_srt(p, dest):
                 continue
             a = t / FPS + q["start"]
             b = t / FPS + min(q["end"], frames(c) / FPS)
-            out.append(f"{len(out)+1}\n{stamp(a)} --> {stamp(b)}\n{q['text']}\n\n")
+            out.append(f"{len(out) + 1}\n{stamp(a)} --> {stamp(b)}\n{q['text']}\n\n")
         t += frames(c)
     dest.write_text("".join(out), encoding="utf-8")
 
@@ -270,7 +336,223 @@ def ease(v):
     return t * t * (3 - 2 * t)
 
 
+def diary(sty):
+    return sty.get("profile") == "family" and sty.get("variant") == "diary"
+
+
+def diary_overlay(q, sty, width):
+    """Typeset one breath group per cue in new family projects.
+
+    Use two title lines (context, then headline), immediate on the first
+    frame and fade_out for a soft exit. Set show_label=False on continuing
+    lines without losing speaker metadata. A time-of-night mark and a
+    monochrome night tone are opt-in. Keep the last reaction uncaptioned.
+    Use settle for a slow final push with a hold instead of a return zoom.
+    """
+    im = Image.new("RGBA", (1080, 1920))
+    title = q["style"] == "title"
+    note = q["style"] in ("aside", "note")
+    lines = q["text"].splitlines()
+    check(
+        1 <= len(lines) <= 2 and all(line.strip() for line in lines),
+        "supply one or two nonempty lines",
+    )
+    center = 511
+    base = 0.176 if title or q["style"] == "aside" else sty["baseline"]
+    y = round(q.get("position", base) * 1920)
+    step = 99 if title else 85
+    if not title and len(lines) == 2 and q["style"] != "aside":
+        y -= step
+    ivory = sty.get("text", "#FFFCF4")
+
+    def typeset(text, size, cy, color, sans=False, slant=False):
+        filename = (
+            "NotoSansCJK-Bold.ttc"
+            if sans
+            else (
+                "NotoSerifCJK-Regular.ttc"
+                if q["style"] == "lyric"
+                else "NotoSerifCJK-Bold.ttc"
+            )
+        )
+
+        def font(n):
+            return ImageFont.truetype(str(FONT / filename), n, index=1)
+
+        face = font(size)
+        while face.getlength(text) > 805 and size > 44:
+            size -= 1
+            face = font(size)
+        check(face.getlength(text) <= 805, "split long caption " + q["id"])
+        row = Image.new("RGBA", (1080, 176))
+        l, a, r, b = face.getbbox(text)
+        ImageDraw.Draw(row).text(
+            (center - (l + r) / 2, 88 - (a + b) / 2), text, font=face, fill=color
+        )
+        if slant:
+            row = row.transform(
+                row.size,
+                Image.Transform.AFFINE,
+                (1, 0.095, -8.36, 0, 1, 0),
+                Image.Resampling.BICUBIC,
+            )
+        check(
+            176 <= cy - (b - a) / 2 and cy + (b - a) / 2 <= 1500,
+            "caption outside diary safe area " + q["id"],
+        )
+        im.alpha_composite(row, (0, cy - 88))
+
+    speaker = q.get("speaker")
+    if speaker and q.get("show_label", True):
+        typeset(speaker, 39, y - 78, sty["labels"][speaker], True)
+    for i, line in enumerate(lines):
+        small = title and len(lines) == 2 and i == 0
+        body = sty.get("diary_size", sty["size"])
+        pt = (57 if small else 86) if title else (46 if note else body)
+        color = q.get("color", ivory)
+        if small and "color" not in q:
+            color = sty["accent"]
+        typeset(line, q.get("size", pt), y + i * step, color, title or note, title)
+    if title and sty.get("night_mark"):
+        # Small crescent above the headline. It never covers a line of text.
+        check(y >= 304, "leave room for the night mark")
+        mark = Image.new("RGBA", (184, 112))
+        brush = ImageDraw.Draw(mark)
+        brush.ellipse((42, 12, 126, 96), fill=sty["accent"])
+        brush.ellipse((67, -10, 140, 68), fill=(0, 0, 0, 0))
+        brush.polygon(
+            [
+                (147, 45),
+                (151, 58),
+                (162, 62),
+                (151, 66),
+                (147, 79),
+                (143, 66),
+                (132, 62),
+                (143, 58),
+            ],
+            fill=ivory,
+        )
+        im.alpha_composite(
+            mark.resize((92, 56), Image.Resampling.LANCZOS), (center - 46, y - 120)
+        )
+    l, a, r, b = im.getbbox()
+    check(l >= 70 and r <= 930 and a >= 155 and b <= 1500, "unsafe overlay " + q["id"])
+    foreground = im.crop((l - 28, a - 25, r + 28, b + 32))
+    mask = foreground.getchannel("A")
+    sh = Image.new("RGBA", foreground.size, (16, 12, 10, 0))
+    sh.putalpha(
+        mask.filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.GaussianBlur(4))
+    )
+    out = Image.new("RGBA", foreground.size)
+    out.alpha_composite(sh, (0, 3))
+    out.alpha_composite(foreground)
+    if width != 1080:
+        out = out.resize(
+            tuple(round(v * width / 1080) for v in out.size), Image.Resampling.LANCZOS
+        )
+    rgba = np.asarray(out)
+    return (
+        round((l - 28) * width / 1080),
+        round((a - 25) * width / 1080),
+        rgba[:, :, 2::-1].astype("f"),
+        rgba[:, :, 3:].astype("f") / 255,
+    )
+
+
+def check_heart(c):
+    spec = c["heart"]
+    check(
+        isinstance(spec, dict) and set(spec) == {"at", "center"},
+        "heart needs shot time and normalized center",
+    )
+    xy = spec["center"]
+    check(
+        isinstance(xy, list)
+        and len(xy) == 2
+        and all(
+            type(v) in (float, int) and math.isfinite(v) for v in [*xy, spec["at"]]
+        ),
+        "bad heart placement",
+    )
+    x, y = xy
+    check(
+        0.12 <= x <= 0.79
+        and 0.16 <= y <= 0.71
+        and 0 <= spec["at"] <= frames(c) / FPS - 0.5,
+        "unsafe heart",
+    )
+    check(
+        all(q["end"] <= spec["at"] for q in c["cues"]),
+        "leave the last gesture free of text",
+    )
+
+
+def draw_heart(frame, spec, t):
+    """An optional hand-drawn accent beside, never on, the final gesture."""
+    age = t - spec["at"]
+    if age <= 0:
+        return
+    h, w = frame.shape[:2]
+    x, y = spec["center"]
+    side = round(0.0926 * w)
+    left, top = round(x * w) - side // 2, round(y * h) - side // 2
+    patch = frame[top : top + side, left : left + side]
+    points = np.array(
+        [
+            (50, 83),
+            (36, 70),
+            (19, 52),
+            (14, 41),
+            (15, 31),
+            (20, 24),
+            (27, 21),
+            (34, 22),
+            (40, 26),
+            (45, 35),
+            (49, 25),
+            (56, 17),
+            (64, 14),
+            (73, 15),
+            (79, 21),
+            (82, 30),
+            (80, 40),
+            (73, 52),
+            (62, 68),
+            (53, 81),
+            (49, 85),
+        ],
+        dtype="f",
+    )
+    trace = points[: min(len(points), 2 + int(age * 65))]
+    mask = np.zeros((200, 200), np.uint8)
+    cv.polylines(mask, [(trace * 2).astype(np.int32)], False, 255, 9, cv.LINE_AA)
+    alpha = cv.resize(mask, (side, side), interpolation=cv.INTER_AREA)
+    shade = cv.GaussianBlur(alpha, (0, 0), max(1, side * 0.037))
+    patch[:] = patch * (1 - shade[..., None] / 480.0)
+    patch[:] = patch + (np.array([170, 232, 255]) - patch) * (alpha[..., None] / 255.0)
+
+
+def night_palette():
+    """Optional gentle toning for monochrome footage. LUT is BGR."""
+    x = np.arange(256)
+    knots = [0, 38, 76, 110, 143, 190, 255]
+    return np.stack(
+        [
+            np.interp(x, knots, values)
+            for values in (
+                [21, 36, 70, 125, 175, 208, 244],
+                [16, 32, 69, 126, 178, 214, 251],
+                [15, 30, 69, 130, 183, 221, 255],
+            )
+        ],
+        axis=1,
+    ).astype("uint8")[None, :, :]
+
+
 def overlay(q, sty, width):
+    if diary(sty):
+        return diary_overlay(q, sty, width)
     height = width * 16 // 9
     ratio = width / 1080
     im = Image.new("RGBA", (1080, 1920))
@@ -393,12 +675,18 @@ def paint(frame, cue, graphic, t):
     x, y, col, alpha = graphic
     h, w = alpha.shape[:2]
     op = ease((t - cue["start"] + 0.055) / 0.115)
+    if cue["style"] == "title" and cue.get("immediate"):
+        op = 1
+    if cue.get("fade_out"):
+        op *= ease((cue["end"] - t) / 0.16)
     local = frame[y : y + h, x : x + w]
     local[:] = (local + (col - local) * alpha * op).astype(np.uint8)
 
 
 def shot(c, src, width, sty, file, clean):
     height = width * 16 // 9
+    tone = diary(sty) and sty.get("tone") == "night"
+    lut = night_palette() if tone else None
     masks = [] if clean else [(q, overlay(q, sty, width)) for q in c["cues"]]
     video = cv.VideoCapture(str(src["path"]))
     video.set(cv.CAP_PROP_POS_MSEC, c["start"] * 1000)
@@ -524,9 +812,13 @@ def shot(c, src, width, sty, file, clean):
                 strip = frame[lo:hi]
                 soft = cv.resize(bg[:35] if sign == 1 else bg[-35:], (width, hi - lo))
                 strip[:] = strip * fade + soft * (1 - fade)
+            if tone:
+                frame = cv.LUT(frame, lut)
             for q, graph in masks:
                 if q["start"] <= t < q["end"]:
                     paint(frame, q, graph, t)
+            if not clean and "heart" in c:
+                draw_heart(frame, c["heart"], t)
             proc.stdin.write(frame.tobytes())
     finally:
         proc.stdin.close()
@@ -577,6 +869,18 @@ def audio(p, files, cache, work):
         if fx
         else ""
     ) + "aresample=48000"
+    # Opt in only for noisy dialogue. Keep the original audio mode unchanged.
+    if diary(p["style"]) and fx and p.get("quiet_room"):
+        af = (
+            "highpass=f=130,afftdn=nr=12:nf=-43:tn=1:gs=6,"
+            "agate=threshold=0.009:ratio=1.5:range=0.5:attack=8:release=210,"
+            "acompressor=threshold=0.065:ratio=2.4:attack=5:release=145:makeup=1.4,"
+            "loudnorm=I=-17:TP=-1.8:LRA=10,aresample=48000"
+        )
+    if diary(p["style"]) and p.get("room_fade") is not None:
+        start = p["room_fade"]
+        end = sum(len(x) for x in parts) / HZ
+        af += f",afade=t=out:st={start}:d={end - start}:curve=qsin"
     ff(
         "-f",
         "f32le",
@@ -616,7 +920,7 @@ def render(p, root, out, width, clean):
             layers = {
                 k: v for k, v in c.items() if k not in ["gain", "mute", "id", "cues"]
             }
-            if not clean and c["cues"]:
+            if (not clean and c["cues"]) or diary(p["style"]):
                 layers.update(cues=c["cues"], style=p["style"])
             key = digest([report["engine"], src["sha256"], width, layers])
             file = cache / (key + ".mp4")

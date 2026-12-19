@@ -281,3 +281,143 @@ def family_test():
 
 if __name__ == "__main__":
     family_test()
+
+
+def diary_test():
+    import copy
+    import numpy as np
+    import reel
+    from agent import sane
+
+    def rejected(fn, *args):
+        try:
+            fn(*args)
+        except ValueError:
+            return
+        raise AssertionError("bad input accepted")
+
+    sty = json.loads(Path(__file__).with_name("preset.json").read_text())["style"]
+    assert not reel.diary(sty)
+    sty.update(profile="family", size=66, night_mark=True)
+    assert reel.diary(sty)
+    c = dict(
+        start=0,
+        end=4,
+        camera=[[180, 320, 360]] * 2,
+        settle=dict(times=[0.1, 2.5], target=[190, 330, 300]),
+        heart=dict(at=3.0, center=[0.3, 0.5]),
+        cues=[],
+    )
+    p = dict(style=sty, clips=[c])
+    reel.check_motion(p)
+    poses = [reel.camera_at(c, i) for i in range(120)]
+    assert poses[0] == (180, 320, 360) and poses[75:] == [(190, 330, 300)] * 45
+    assert all(a[2] >= b[2] for a, b in zip(poses, poses[1:]))
+    for key, value in (
+        ("settle", dict(times=[0.5, 1.2], target=[120, 200, 280])),
+        ("heart", dict(at=3.9, center=[0.3, 0.5])),
+        ("heart", dict(at=3, center=[0.97, 0.5])),
+        ("cues", [dict(end=3.5)]),
+    ):
+        q = copy.deepcopy(p)
+        q["clips"][0][key] = value
+        rejected(reel.check_motion, q)
+    rejected(reel.check_motion, dict(style=sty, clips=[c, c]))
+    rejected(sane, "show_label", 2)
+    for width in (360, 540, 1080):
+        for label in (True, False):
+            cue = dict(
+                id="q", style="line", text="다시 한 번", speaker="A", show_label=label
+            )
+            x, y, rgb, alpha = reel.overlay(cue, sty, width)
+            assert (
+                x > 0
+                and y > 0
+                and x + rgb.shape[1] < width
+                and y + rgb.shape[0] < width * 16 / 9
+            )
+            assert alpha.max() > 0.9
+        title = dict(
+            id="t",
+            style="title",
+            text="깊은 밤\n우리의 이야기",
+            start=0,
+            end=2,
+            immediate=True,
+        )
+        graphic = reel.overlay(title, sty, width)
+        frame = np.zeros((width * 16 // 9, width, 3), dtype=np.uint8)
+        reel.paint(frame, title, graphic, 0)
+        assert frame.max() > 230
+        before = frame.copy()
+        reel.draw_heart(frame, c["heart"], 2.9)
+        assert np.array_equal(frame, before)
+        reel.draw_heart(frame, c["heart"], 3.4)
+        assert not np.array_equal(frame, before)
+    rejected(reel.overlay, dict(cue, position=0.85), sty, 540)
+    rejected(reel.overlay, dict(cue, text="긴 문장 " * 20), sty, 540)
+    assert np.all(np.diff(reel.night_palette().astype(int), axis=1) >= 0)
+    print("PASS diary text, margins, night tone, final hold and heart")
+
+
+if __name__ == "__main__":
+    diary_test()
+
+
+def diary_render_test():
+    import reel
+    import numpy as np
+
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder).resolve()
+        media = root / "sample.mp4"
+        raw = root / "baseline.json"
+        reel.ff(
+            "-f",
+            "lavfi",
+            "-i",
+            "color=gray:size=360x640:rate=30:duration=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "anoisesrc=d=2:r=24000:amplitude=0.02:seed=1",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "aac",
+            media,
+        )
+        create(raw, [media])
+        job = json.loads(raw.read_text())
+        job["style"].update(profile="family", tone="night", night_mark=True)
+        job.update(voice_filter=True, quiet_room=True, room_fade=1.5)
+        job["clips"][0].update(
+            cues=[
+                dict(
+                    id="title",
+                    text="어느 날",
+                    style="title",
+                    immediate=True,
+                    fade_out=True,
+                    start=0,
+                    end=0.75,
+                    locked=False,
+                )
+            ],
+            settle=dict(times=[0, 1.25], target=[180, 300, 240]),
+            heart=dict(at=1.4, center=[0.3, 0.5]),
+        )
+        result = root / "diary.mp4"
+        reel.render(job, root, result, 360, False)
+        report = json.loads(result.with_suffix(".report.json").read_text())
+        assert report["frames"] == 60 and report["av_delta"] < 0.07
+        audio = subprocess.check_output(
+            ["ffmpeg", "-v", "error", "-i", str(result), "-vn", "-f", "f32le", "-"]
+        )
+        arr = np.frombuffer(audio, dtype="<f4")
+        assert np.std(arr[91000:95500]) < np.std(arr[64000:72000]) * 0.42
+    print("PASS diary render, final hold and room fade")
+
+
+if __name__ == "__main__":
+    diary_render_test()
