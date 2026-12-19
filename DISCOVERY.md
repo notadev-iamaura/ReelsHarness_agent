@@ -92,3 +92,25 @@ icloud_batch.py는 기존 비공개 볼륨의 /data/icloud 세션과 .account를
 - /data/discovery/inventory.json의 pending은 검토 대기 목록이고 last_events는 최근 실행에서 새로 추가된 묶음의 ID다. 같은 입력을 저장 직후 다시 계산해 중복 추가가 없는지 확인한다. 실제 에이전트의 검토 완료 기록은 별도다.
 - CLI의 name-id7이 포함된 경로와 촬영 시각을 볼륨 전용 키로 HMAC 처리한다. Apple 전체 자산 ID나 콘텐츠 해시는 아니다. 이름 변경, 짧은 ID 충돌, 기간보다 오래된 촬영분의 지연 업로드는 구분이 제한된다. 스크린샷은 전용 출력 분류, 화면 녹화는 일부 표준 파일명 패턴으로 구분한다. Live Photo 동영상은 수집하지 않는다.
 - 테스트는 python -B test_icloud_batch.py 로 실행한다. 외부 연결 없이 가상 목록, 가상 세션과 프로세스로 검증한다.
+
+## 수집 대기 목록에서 기획으로 넘기기
+
+`intake.py`는 기존 수집기의 inventory.json과 접근이 승인된 로컬 원본을 연결한다. 인증, 원본 다운로드, 업로드, 게시를 실행하지 않는다. inventory.json 옆의 policy.json과 seen.json을 읽고 last_run 기준으로 선별한다. 경로표는 자산 ID와 경로표 하위의 상대 파일명을 연결한다. iCloud의 가명 ID만으로 파일을 추측하지 않는다.
+
+```sh
+W=../private-discovery
+B="$W/batch-01"
+J="$W/job-01"
+python -B intake.py prepare "$W/inventory.json" "$W/paths.json" "$B"
+# 에이전트가 실제 원본과 미리보기를 확인하고 reviews.json 사본에 기록한다.
+python -B intake.py rank "$B" "$W/checked.json"
+# EVENT는 selected 목록에서 선택한 사건 ID다.
+python -B intake.py scan "$B" "$W/checked.json" "$W/paths.json" "$EVENT" "$J"
+python -B workflow.py init "$J/run.json"
+python -B workflow.py record "$J/run.json" scan scan.json
+```
+
+- 배치와 작업은 새 폴더에 저장한다. plan.json에는 원본 SHA-256, 메타데이터 해시, 대표 프레임 시각, 발화 후보, 당시 평가 기준이 남는다. 경로가 없거나 자료가 손상된 경우 해당 묶음을 보류하고 held_assets로 알린다. 실파일 해시가 같으면 한 건만 검토한다.
+- reviews.json의 사건별 assets에서 preview가 가리키는 폴더의 프레임과 원본을 확인해 frames_checked, expression, action을 채운다. 관찰할 수 없는 표정은 보이지 않는다고 적는다. 음성이 있으면 원음을 직접 듣고 dialogue에 원본 초 단위 start, end와 speaker, text, status를 적는다. 확인된 checked 또는 confirmed만 사용한다. 대사가 필요 없으면 빈 배열과 skip_reason을 남긴다. 음성 감지 실패는 대사 부재로 해석하지 않는다.
+- 묶음별 privacy_safe와 필요한 audio_checked 확인 후 여섯 가지 ratings를 평가한다. 관찰 내용과 점수는 검토자가 정한다. rank는 미확인 묶음을 보류하고 기준을 통과한 후보와 점수를 반환한다. scan은 다시 순위를 계산한 뒤 승인된 후보의 파일만 작업 폴더로 복사하고 해시를 재검증한다.
+- 생성된 scan.json의 장면, 대사, 원본 해시와 연결 ID를 보존한다. 기획은 사본으로 시작한다. 수집 대기 목록과 검토 완료 이력은 바꾸지 않는다. 통합 테스트는 `python -B test_intake.py`로 실행한다.

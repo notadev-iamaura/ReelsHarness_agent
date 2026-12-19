@@ -44,3 +44,25 @@ python -B "$E/handoff.py" verify reviewed.json
 ```
 
 spec의 역할별 필수 입력·출력과 완료 조건을 확인한다. 단순 파일 목록부터 결과 검수까지 실제 수행한 역할만 기록한다. editor의 brief는 선택한 기획 또는 확정한 편집 요청이다. 티켓은 프로젝트 루트에 새 파일명으로 저장한다. 모든 증빙은 그 아래의 개별 파일이어야 한다. 수신 단계에서 verify로 참조 파일 해시와 티켓 식별값을 재확인한다. 검수 인계는 해당 버전에 대한 승인 결과와 검수자 ID가 일치할 때만 가능하다. 해시는 변경 탐지용이다. 작업자의 실제 수행과 콘텐츠 판단은 총괄이 확인한다. 외부 전송과 게시를 수행하지 않는다.
+
+## 역할 배정 및 실행 기록
+
+작업별로 `new`(신규 제작), `direct`(방향 확정), `revision`(부분 수정), `discovery`(소재 발굴), `planning`(기획), `copy`(문안), `analysis`(성과), `files`(정리) 중 하나를 고른다. 개인정보 가림 또는 화자 판별이 까다로운 직접 제작·수정에는 `--risk high`로 원본 점검을 먼저 배정한다. 기획 선택과 하위 역할 실행 권한은 별개다.
+
+`plan`은 작업 순서와 기본 모델을 제시한다. 사용자가 하위 에이전트 사용을 요청했을 때만 `--delegate`를 쓴다. 기본 모드는 총괄이 필요한 역할을 직접 수행하고 독립 검수를 주장하지 않는다. 위임한 영상 제작·수정에는 별도 검수자가 필요하다. 실행 호스트는 `next`가 알려준 역할의 입력과 지침만 전달하고 실제 호출 결과를 확인한다. 아래는 위임이 허용된 직접 제작 예시다.
+
+```sh
+python -B "$E/dispatch.py" plan direct --delegate --out dispatch.json
+python -B "$E/dispatch.py" next dispatch.json
+# 편집 완료 후 호스트의 실행자 ID와 실행 ID, 검증한 인수인계 티켓을 연결한다.
+python -B "$E/dispatch.py" receipt dispatch.json editor --ticket edited.json \
+    --actor "$EDITOR_ID" --run "$EDITOR_RUN" --out edit-run.json
+python -B "$E/dispatch.py" next dispatch.json --receipt editor=edit-run.json
+# 별도 검수자가 앞 절의 --independent 검수와 티켓 생성을 마친 뒤 기록한다.
+python -B "$E/dispatch.py" receipt dispatch.json reviewer --ticket reviewed.json \
+    --actor "$REVIEWER_ID" --run "$REVIEWER_RUN" --out review-run.json
+python -B "$E/dispatch.py" verify dispatch.json \
+    --receipt editor=edit-run.json --receipt reviewer=review-run.json
+```
+
+모든 기록은 같은 작업 루트에 둔다. `--receipt`는 계획 순서대로 완료한 역할만 전달한다. 호출 실패, 검수 반려, 증빙 누락이면 완료로 기록하지 않는다. 검증 시 작업 계획, 역할 설정, 티켓 및 참조 파일, 편집자와 검수자의 ID, 실제 검토한 편집 버전을 대조한다. 독립 검수에는 서로 다른 실행 ID와 실행자 ID가 모두 필요하다. `verified`는 전달된 실행 기록과 파일의 일치 여부다. Python 명령이 모델을 호출하거나 호스트의 실행 기록을 자동으로 조회하지 않는다.

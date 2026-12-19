@@ -833,43 +833,50 @@ def shot(c, src, width, sty, file, clean):
         check(proc.wait() == 0, "encode error")
 
 
-def audio(p, files, cache, work):
-    parts = []
-    per = HZ // FPS
-    for c in p["clips"]:
-        src = files[c["source"]]
-        n = frames(c) * per
-        if not src["audio"] or c.get("mute"):
-            x = np.zeros(n, "f")
-        else:
-            path = cache / (src["sha256"] + ".f32")
-            if not path.exists():
-                tmp = work / "temp.f32"
-                ff(
-                    "-i",
-                    src["path"],
-                    "-map",
-                    "0:a:0",
-                    "-vn",
-                    "-ac",
-                    "1",
-                    "-af",
-                    f"aresample={HZ}:async=1:first_pts=0,asetpts=N/SR/TB",
-                    "-f",
-                    "f32le",
-                    tmp,
-                )
-                tmp.replace(path)
-            with open(path, "rb") as f:
-                f.seek(round(c["start"] * HZ) * 4)
-                x = np.fromfile(f, dtype="<f4", count=n)
-            if len(x) < n:
-                x = np.pad(x, (0, n - len(x)))
-            x *= 10 ** (c["gain"] / 20)
-            m = min(n // 2, 360)
-            x[:m] *= np.linspace(0, 1, m)
-            x[-m:] *= np.linspace(1, 0, m)
-        parts.append(x)
+def cached_audio(path):
+    """A missing or damaged payload, including a partial write, is a miss."""
+    try:
+        stamp = path.with_suffix(path.suffix + ".sha256")
+        if stamp.stat().st_size == 64 and path.is_file():
+            expected = stamp.read_text("ascii")
+            if expected == sha(path):
+                return expected
+    except (OSError, UnicodeError):
+        pass
+    return None
+
+
+def publish_audio(tmp, path):
+    checksum = sha(tmp)
+    stamp = tmp.with_suffix(tmp.suffix + ".sha256")
+    stamp.write_text(checksum, encoding="ascii")
+    tmp.replace(path)
+    stamp.replace(path.with_suffix(path.suffix + ".sha256"))
+    return checksum
+
+
+def pcm(src, tool, cache, work):
+    decode = [
+        "-map",
+        "0:a:0",
+        "-vn",
+        "-ac",
+        "1",
+        "-af",
+        f"aresample={HZ}:async=1:first_pts=0,asetpts=N/SR/TB",
+        "-f",
+        "f32le",
+    ]
+    key = digest([src["sha256"], tool, decode])
+    path = cache / (key + ".f32")
+    if not cached_audio(path):
+        tmp = work / "temp.f32"
+        ff("-i", src["path"], *decode, tmp)
+        publish_audio(tmp, path)
+    return path
+
+
+def audio_filters(p):
     fx = p.get("voice_filter", True)
     af = (
         "highpass=f=115,afftdn=nr=8:nf=-45:tn=1:gs=5,acompressor=threshold=0.11:ratio=2.5:attack=7:release=140:makeup=1.6,loudnorm=I=-17:TP=-1.6:LRA=9,"
@@ -886,8 +893,77 @@ def audio(p, files, cache, work):
         )
     if diary(p["style"]) and p.get("room_fade") is not None:
         start = p["room_fade"]
-        end = sum(len(x) for x in parts) / HZ
+        end = sum(frames(c) for c in p["clips"]) / FPS
         af += f",afade=t=out:st={start}:d={end - start}:curve=qsin"
+    return af
+
+
+def audio(p, files, cache, work, report):
+    started = time.perf_counter()
+    env = report["environment"]
+    tool = env["tools"]["ffmpeg"]
+    af = audio_filters(p)
+    per = HZ // FPS
+    # Express the edit in samples. Caption, crop and output width changes
+    # do not alter PCM or AAC. Clip order and every audible setting do.
+    timeline = [
+        [
+            files[c["source"]]["sha256"],
+            round(c["start"] * HZ),
+            frames(c) * per,
+            c["gain"],
+            bool(c.get("mute")),
+            files[c["source"]]["audio"],
+        ]
+        for c in p["clips"]
+    ]
+    key = digest(
+        [
+            report["engine"],
+            tool,
+            env["packages"]["numpy"],
+            env["arch"],
+            HZ,
+            FPS,
+            af,
+            timeline,
+        ]
+    )
+    mixed = cache / (key + ".m4a")
+    checksum = cached_audio(mixed)
+    stats = dict(hash=key, reused=bool(checksum))
+    if not checksum:
+        checksum = mix_audio(p, files, cache, work, tool, per, af, mixed)
+    stats.update(sha256=checksum, seconds=round(time.perf_counter() - started, 6))
+    report["audio"] = stats
+    return mixed
+
+
+def mix_audio(p, files, cache, work, tool, per, af, mixed):
+    parts = []
+    decoded = {}
+    for c in p["clips"]:
+        src = files[c["source"]]
+        n = frames(c) * per
+        if not src["audio"] or c.get("mute"):
+            x = np.zeros(n, "f")
+        else:
+            if src["sha256"] not in decoded:
+                decoded[src["sha256"]] = pcm(src, tool, cache, work)
+            path = decoded[src["sha256"]]
+            with open(path, "rb") as f:
+                f.seek(round(c["start"] * HZ) * 4)
+                x = np.fromfile(f, dtype="<f4", count=n)
+            if len(x) < n:
+                x = np.pad(x, (0, n - len(x)))
+            x *= 10 ** (c["gain"] / 20)
+            m = min(n // 2, 360)
+            x[:m] *= np.linspace(0, 1, m)
+            x[-m:] *= np.linspace(1, 0, m)
+        parts.append(x)
+    # Preserve the historical signed-16-bit mix before AAC encoding. The
+    # cached file includes priming information and is copied at final mux.
+    tmp = work / "voice.m4a"
     ff(
         "-f",
         "f32le",
@@ -898,10 +974,15 @@ def audio(p, files, cache, work):
         "-i",
         "pipe:0",
         "-af",
-        af,
-        work / "voice.wav",
+        af + ",aformat=sample_fmts=s16",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "128k",
+        tmp,
         input=np.concatenate(parts).tobytes(),
     )
+    return publish_audio(tmp, mixed)
 
 
 def render(p, root, out, width, clean):
@@ -914,7 +995,9 @@ def render(p, root, out, width, clean):
     report = {
         "engine": sha(Path(__file__)),
         "environment": provenance.environment(FONT),
-        "sourceSizes": {name: src["path"].stat().st_size for name, src in files.items()},
+        "sourceSizes": {
+            name: src["path"].stat().st_size for name, src in files.items()
+        },
         "project": digest(p),
         "width": width,
         "clean": clean,
@@ -927,14 +1010,34 @@ def render(p, root, out, width, clean):
         for c in p["clips"]:
             src = files[c["source"]]
             layers = {
-                k: v for k, v in c.items() if k not in ["gain", "mute", "id", "cues"]
+                k: c[k]
+                for k in (
+                    "start",
+                    "end",
+                    "camera",
+                    "anchor",
+                    "blur",
+                    "reaction",
+                    "settle",
+                )
+                if k in c
             }
-            if (not clean and c["cues"]) or diary(p["style"]):
+            if diary(p["style"]):
+                layers["tone"] = p["style"].get("tone", "original")
+            if not clean and "heart" in c:
+                layers["heart"] = c["heart"]
+            if not clean and c["cues"]:
                 layers.update(cues=c["cues"], style=p["style"])
-            key = digest([
-                report["engine"], report["environment"]["fingerprint"],
-                src["sha256"], width, clean, layers,
-            ])
+            key = digest(
+                [
+                    report["engine"],
+                    report["environment"]["fingerprint"],
+                    src["sha256"],
+                    width,
+                    clean,
+                    layers,
+                ]
+            )
             file = cache / (key + ".mp4")
             reuse = file.exists()
             if not reuse:
@@ -951,7 +1054,7 @@ def render(p, root, out, width, clean):
             clock += frames(c)
             ls.append("file '../" + file.name + "'")
         (work / "files.txt").write_text("\n".join(ls) + "\n")
-        audio(p, files, cache, work)
+        speech = audio(p, files, cache, work, report)
         tempvideo = work / "out.mp4"
         ff(
             "-f",
@@ -961,7 +1064,7 @@ def render(p, root, out, width, clean):
             "-i",
             work / "files.txt",
             "-i",
-            work / "voice.wav",
+            speech,
             "-map",
             "0:v:0",
             "-map",
@@ -969,9 +1072,7 @@ def render(p, root, out, width, clean):
             "-c:v",
             "copy",
             "-c:a",
-            "aac",
-            "-b:a",
-            "128k",
+            "copy",
             "-movflags",
             "+faststart",
             tempvideo,

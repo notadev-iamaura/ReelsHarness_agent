@@ -1,4 +1,5 @@
 """New family projects get consistent labels without affecting existing work."""
+
 import json
 import tempfile
 from pathlib import Path
@@ -13,10 +14,21 @@ def run():
         reel.ff("-f", "lavfi", "-i", "color=blue:s=180x320:d=1", r / "x.mp4")
         start.create(r / "p.json", [r / "x.mp4"])
         p = json.loads((r / "p.json").read_text())
-        p["clips"][0]["cues"] = [dict(start=0, end=1, id="a", style="line", text="안녕",
-                                      speaker="A", show_label=False)]
+        p["clips"][0]["cues"] = [
+            dict(
+                start=0,
+                end=1,
+                id="a",
+                style="line",
+                text="안녕",
+                speaker="A",
+                show_label=False,
+            )
+        ]
         settings = r / "private.json"
-        settings.write_text(json.dumps({"schema": 1, "family": {"labels": {"A": "#010203"}}}))
+        settings.write_text(
+            json.dumps({"schema": 1, "family": {"labels": {"A": "#010203"}}})
+        )
         cfg = preferences.settings(settings, "family")
         assert not preferences.settings(settings, "commercial")
         raw = preferences.apply(p, "family", cfg)

@@ -12,17 +12,39 @@ PROFILES = {"family", "commercial"}
 
 def settings(path, profile):
     data = json.loads(path.read_text(encoding="utf8")) if path else {"schema": 1}
-    check(data.get("schema") == 1 and set(data) <= PROFILES | {"schema"}, "unknown settings")
+    check(
+        data.get("schema") == 1 and set(data) <= PROFILES | {"schema"},
+        "unknown settings",
+    )
     cfg = data.get(profile, {})
-    check(isinstance(cfg, dict) and set(cfg) <= {"labels", "diary_size", "baseline",
-          "text", "accent", "size", "tags", "instructions"}, "unknown preference")
+    check(
+        isinstance(cfg, dict)
+        and set(cfg)
+        <= {
+            "labels",
+            "diary_size",
+            "baseline",
+            "text",
+            "accent",
+            "size",
+            "tags",
+            "instructions",
+        },
+        "unknown preference",
+    )
     labels = cfg.get("labels", {})
     check(isinstance(labels, dict) and all(k.strip() for k in labels), "invalid label")
     for color in [*labels.values(), *(cfg[k] for k in ["text", "accent"] if k in cfg)]:
-        check(isinstance(color, str) and re.fullmatch("#[A-Fa-f0-9]{6}", color), "invalid color")
+        check(
+            isinstance(color, str) and re.fullmatch("#[A-Fa-f0-9]{6}", color),
+            "invalid color",
+        )
     for k in ("tags", "instructions"):
-        check(isinstance(cfg.get(k, []), list) and
-              all(isinstance(s, str) and s.strip() for s in cfg.get(k, [])), "invalid metadata")
+        check(
+            isinstance(cfg.get(k, []), list)
+            and all(isinstance(s, str) and s.strip() for s in cfg.get(k, [])),
+            "invalid metadata",
+        )
     return cfg
 
 
@@ -30,7 +52,9 @@ def apply(p, profile, cfg):
     check(profile in PROFILES and "_checkpoint" not in p, "use an unsaved project")
     job = copy.deepcopy(p)
     style = job["style"]
-    style.update({k: v for k, v in cfg.items() if k not in ("labels", "tags", "instructions")})
+    style.update(
+        {k: v for k, v in cfg.items() if k not in ("labels", "tags", "instructions")}
+    )
     style["labels"].update(cfg.get("labels", {}))
     style["profile"] = profile
     if profile == "family":
@@ -55,8 +79,13 @@ def main():
     a = cmd.parse_args()
     cfg = settings(a.settings, a.profile)
     if a.project or a.out:
-        check(a.project and a.out and a.project.resolve().parent == a.out.resolve().parent
-              and a.out.suffix == ".json", "use a fresh JSON in the same folder")
+        check(
+            a.project
+            and a.out
+            and a.project.resolve().parent == a.out.resolve().parent
+            and a.out.suffix == ".json",
+            "use a fresh JSON in the same folder",
+        )
         job = apply(json.loads(a.project.read_text(encoding="utf8")), a.profile, cfg)
         validate(job, a.out.resolve().parent)
         with a.out.open("x", encoding="utf8") as out:

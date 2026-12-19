@@ -11,3 +11,7 @@
 - 시간은 컷에서 원본 초, cues에서 컷 상대 초다. camera는 원본 중심 x, y, 가로폭으로 시작과 끝을 지정한다. 기본은 고정이고 필요한 경우 한 컷에만 reaction으로 접근·유지·복귀하거나 마지막 컷의 settle로 접근·정지한다. 각 이동은 1.2초 이상, 마지막 정지는 0.5초 이상 둔다. 손·표정이 결말이면 자막을 먼저 걷고 동작을 끝까지 살린다. 실제 얼굴·행동을 바꾸지 않는다.
 - 밤 홈캠은 원본과 비교해 tone=night, night_mark와 quiet_room, voice_filter를 선택한다. room_fade는 마지막 말 뒤에만 적용한다. 원음 보존 지시를 우선한다.
 - 원본 해시, 선택한 장면, 대사·화자, 실제 가림 상태를 확인한다. agent.py snapshot edit.json --out base.json으로 기준을 만들고 agent.py render base.json --out result.mp4를 실행한다. 필요하면 별도 이름과 --width 540으로 먼저 확인한다.
+
+## 구도와 발화 기준 자동 조정
+
+필요한 경우 DIRECTION.md를 참고해 direction.py edit.json --template notes.json으로 주석 양식을 만든다. 원음을 듣고 원본 기준 발화 구간, 실제 프레임의 얼굴·손·시선과 장면 감정을 기록한다. direction.py edit.json notes.json --out directed.json으로 편집표를 생성하고 구도와 배치를 직접 확인한 뒤 snapshot에 사용한다. 사용자가 고정한 구도와 시간을 우선한다.
