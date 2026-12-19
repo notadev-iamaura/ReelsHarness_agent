@@ -30,3 +30,14 @@ jobs:
         run: python -B test_discovery.py
       - name: Test metadata-only iCloud adapter
         run: python -B test_icloud_batch.py
+      - name: Verify the matched skill and run regression suites
+        run: |
+          python -B skill_runtime.py check
+          for suite in test_*.py; do
+            case "$suite" in
+              test_discovery.py|test_icloud_batch.py|test_render.py) continue ;;
+            esac
+            echo "::group::$suite"
+            python -B "$suite"
+            echo "::endgroup::"
+          done

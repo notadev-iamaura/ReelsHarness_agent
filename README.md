@@ -10,12 +10,25 @@
 
 한국어 세로 영상 편집을 위한 Linux 명령줄 도구. 원본을 보존하고 별도 JSON으로 구간, 구도, 확대, 화자, 대사, 고정 모자이크, 음량을 지정한다. 장면별로 렌더링 결과를 재사용하며 30fps MP4와 대사 SRT, 검사 보고서를 생성한다. 자동 전사, 얼굴 추적, 그래픽 타임라인, 상시 실행 서버는 포함하지 않는다.
 
+
+## 프로젝트용 편집 스킬
+
+[영상편집봇](.agents/skills/edit-reels/SKILL.md)이 작업별 지침을 선택한다. 설치한 코드와 지침이 같은 릴리스인지 `python -B skill_runtime.py check`로 검증한다. 기존 작업은 이전 커밋과 잠금 파일을 유지한다. 개인 프로필은 저장소 밖에서 관리한다.
+
+- [32개 항목과 검증 방법](IMPLEMENTATION.md)
+- [프로젝트 생성과 재개](WORKFLOW.md) · [중단 및 오류 복구](RECOVERY.md)
+- [촬영분 발굴](DISCOVERY.md) · [자막과 화면 연출](DIRECTION.md)
+- [품질 검사와 에이전트 역할](QUALITY.md)
+- [편집 피드백과 취향](MEMORY.md) · [게시 성과와 실험](ANALYTICS.md)
+
+인스타그램과 유튜브는 비공개로 내보낸 CSV·JSON을 사용한다. 영상 해석과 실제 재생 검토, 권한이 있는 에이전트 호출은 실행 환경에서 담당한다. 지표만으로 성과의 원인을 확정하지 않는다. 영상과 편집 자료의 공개 게시나 외부 공유는 수행하지 않는다.
+
 ## 시작하기
 
 Debian 13, Python 3.12, Git, FFmpeg 7.1(libx264, AAC 포함), ffprobe, fonts-noto-cjk에서 확인했다. Python 가상 환경에서 아래 명령으로 설치하고 합성 영상으로 검사한다.
 
 ```sh
-python -m pip install -r requirements.txt
+python -m pip install -r discovery-requirements.txt
 python test_render.py
 ```
 

@@ -3,6 +3,7 @@
 import json
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -139,6 +140,115 @@ class Routing(unittest.TestCase):
             "reviewer=r.json",
         )
         self.assertTrue(result["verified"])
+
+
+class BudgetPolicy(unittest.TestCase):
+    def setUp(self):
+        self.default = agent_models.profile("growth")
+        self.choice = dict(model="other-approved", reasoning_effort="medium")
+        self.policy = dict(
+            cost_unit="credits",
+            min_samples=3,
+            allowed=dict(growth=[self.default, self.choice]),
+            samples=[],
+        )
+        for cfg, cost in ((self.default, 5), (self.choice, 3)):
+            for i in range(3):
+                self.policy["samples"].append(
+                    dict(
+                        **cfg,
+                        task="copy",
+                        role="growth",
+                        risk="normal",
+                        execution=f"{cfg['model']}-{i}",
+                        cost=cost,
+                        success=True,
+                        quality=91,
+                    )
+                )
+
+    def select(self):
+        return dispatch.optimize(self.policy, "copy", "growth", "normal", self.default)
+
+    def test_measured_choice(self):
+        row = self.select()
+        self.assertEqual(dispatch.pair(row), dispatch.pair(self.choice))
+        self.assertEqual(row["selection"]["reason"], "lower_observed_cost")
+        self.assertEqual(row["selection"]["observed"][1]["mean_cost"], 3)
+        self.policy["samples"][0]["cost"] = None
+        self.assertEqual(self.select()["selection"]["reason"], "insufficient_baseline")
+
+    def test_safeguards(self):
+        final = self.policy["samples"][-1]
+        for change in [
+            dict(task="new"),
+            dict(role="analyst"),
+            dict(risk="high"),
+            dict(success=False),
+            dict(cost=None),
+            dict(quality=90),
+            dict(cost=30),
+            dict(model="not-allowed"),
+            dict(reasoning_effort="low"),
+        ]:
+            self.policy["samples"][-1] = dict(final, **change)
+            self.assertEqual(dispatch.pair(self.select()), dispatch.pair(self.default))
+        self.policy["samples"][-1] = final
+        for row in self.policy["samples"]:
+            row["risk"] = "high"
+        high = dispatch.optimize(self.policy, "copy", "growth", "high", self.default)
+        self.assertEqual(high["selection"]["reason"], "high_risk_default")
+        self.policy["allowed"]["growth"] = [self.choice]
+        with self.assertRaisesRegex(ValueError, "not permitted"):
+            self.select()
+
+    def test_invalid_observations(self):
+        final = self.policy["samples"][-1]
+        for change in [
+            dict(cost_unit="USD"),
+            dict(cost=-1),
+            dict(cost=float("nan")),
+            dict(quality=101),
+            dict(execution=self.policy["samples"][0]["execution"]),
+            dict(success=1),
+        ]:
+            self.policy["samples"][-1] = dict(final, **change)
+            with self.assertRaises(ValueError):
+                self.select()
+
+    def test_policy_cli_and_pinning(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            fn = root / "policy.json"
+            fn.write_text(json.dumps(self.policy))
+            with self.assertRaisesRegex(ValueError, "delegation"):
+                dispatch.route("copy", "normal", False, policy_path=fn)
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    Path(__file__).with_name("dispatch.py"),
+                    "plan",
+                    "copy",
+                    "--delegate",
+                    "--policy",
+                    "policy.json",
+                    "--out",
+                    "plan.json",
+                ],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            path = root / "plan.json"
+            self.assertEqual(
+                dispatch.progress(path, {})["next"]["model"], self.choice["model"]
+            )
+            self.policy["samples"][0]["execution"] = "new-run"
+            fn.write_text(json.dumps(self.policy))
+            with self.assertRaisesRegex(ValueError, "plan or role"):
+                dispatch.load_plan(path)
 
 
 if __name__ == "__main__":

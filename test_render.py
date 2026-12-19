@@ -1,7 +1,10 @@
 """Integration smoke test. All footage is generated locally in a temporary directory."""
 
 from pathlib import Path
-import json, sys, tempfile, subprocess
+import json
+import sys
+import tempfile
+import subprocess
 from start import create
 from verify import compare
 
@@ -78,7 +81,10 @@ if __name__ == "__main__":
 
 
 def regression():
-    import agent, pack, contextlib, io
+    import agent
+    import pack
+    import contextlib
+    import io
 
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)

@@ -1,8 +1,16 @@
 """Portable, shot-cached vertical video renderer. See README.md for the project format."""
 
-import argparse, json, sys, shutil, hashlib, math, os, re, subprocess as sp, tempfile, time, wave
+import argparse
+import json
+import shutil
+import hashlib
+import math
+import os
+import re
+import subprocess as sp
+import tempfile
+import time
 from pathlib import Path
-from fractions import Fraction
 import provenance
 import cv2 as cv
 import numpy as np
@@ -392,9 +400,9 @@ def diary_overlay(q, sty, width):
             face = font(size)
         check(face.getlength(text) <= 805, "split long caption " + q["id"])
         row = Image.new("RGBA", (1080, 176))
-        l, a, r, b = face.getbbox(text)
+        left, a, r, b = face.getbbox(text)
         ImageDraw.Draw(row).text(
-            (center - (l + r) / 2, 88 - (a + b) / 2), text, font=face, fill=color
+            (center - (left + r) / 2, 88 - (a + b) / 2), text, font=face, fill=color
         )
         if slant:
             row = row.transform(
@@ -443,9 +451,9 @@ def diary_overlay(q, sty, width):
         im.alpha_composite(
             mark.resize((92, 56), Image.Resampling.LANCZOS), (center - 46, y - 120)
         )
-    l, a, r, b = im.getbbox()
-    check(l >= 70 and r <= 930 and a >= 155 and b <= 1500, "unsafe overlay " + q["id"])
-    foreground = im.crop((l - 28, a - 25, r + 28, b + 32))
+    left, a, r, b = im.getbbox()
+    check(left >= 70 and r <= 930 and a >= 155 and b <= 1500, "unsafe overlay " + q["id"])
+    foreground = im.crop((left - 28, a - 25, r + 28, b + 32))
     mask = foreground.getchannel("A")
     sh = Image.new("RGBA", foreground.size, (16, 12, 10, 0))
     sh.putalpha(
@@ -460,7 +468,7 @@ def diary_overlay(q, sty, width):
         )
     rgba = np.asarray(out)
     return (
-        round((l - 28) * width / 1080),
+        round((left - 28) * width / 1080),
         round((a - 25) * width / 1080),
         rgba[:, :, 2::-1].astype("f"),
         rgba[:, :, 3:].astype("f") / 255,
@@ -561,7 +569,6 @@ def overlay(q, sty, width):
     if diary(sty):
         return diary_overlay(q, sty, width)
     height = width * 16 // 9
-    ratio = width / 1080
     im = Image.new("RGBA", (1080, 1920))
     txt = q["text"]
     soft = sty.get("profile") == "family" or q["style"] == "lyric"
@@ -626,9 +633,9 @@ def overlay(q, sty, width):
             f = font(sz, sans)
         check(f.getlength(line) <= 884, "split long caption " + q["id"])
         layer = Image.new("RGBA", (1080, 184))
-        l, a, r, b = f.getbbox(line)
+        left, a, r, b = f.getbbox(line)
         ImageDraw.Draw(layer).text(
-            (540 - (l + r) / 2, 90 - (a + b) / 2),
+            (540 - (left + r) / 2, 90 - (a + b) / 2),
             line,
             font=f,
             fill=fill,
@@ -797,12 +804,12 @@ def shot(c, src, width, sty, file, clean):
                 bg = cv.GaussianBlur(sample, (0, 0), 5)
                 bg = cv.convertScaleAbs(bg, alpha=0.56)
             if mx < 0 or mx + w > raw.shape[1]:
-                for l, r in [
+                for left, r in [
                     (0, max(0, min(width, int(-mx / scale)))),
                     (max(0, min(width, int((raw.shape[1] - mx) / scale))), width),
                 ]:
-                    if r > l:
-                        frame[:, l:r] = cv.resize(bg, (r - l, height))
+                    if r > left:
+                        frame[:, left:r] = cv.resize(bg, (r - left, height))
             for border, sign in [(-my / scale, 1), ((raw.shape[0] - my) / scale, -1)]:
                 if (sign == 1 and border <= 0) or (sign == -1 and border >= height):
                     continue

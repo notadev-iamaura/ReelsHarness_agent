@@ -8,8 +8,10 @@ import tempfile
 import unittest
 
 import agent
+import analytics
 import feedback
 import reel
+import quality
 import start
 
 
@@ -97,6 +99,113 @@ class FeedbackTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 feedback.add(self.db, self.base, file, "untrusted")
         self.assertFalse(self.db.exists())
+
+    def vote(self, name, size):
+        parent = agent.load(self.base)
+        parent["title"] = name
+        parent["style"].update(profile="family", variant="diary")
+        base = self.root / (name + ".json")
+        child = self.root / (name + "-edited.json")
+        agent.save(self.base, base, parent, None, [])
+        key = agent.projectid(parent)
+        patch = dict(
+            base=key, changes=[dict(clip="cut01", cue="c", set={"size": size})]
+        )
+        revised, edits = agent.plan(parent, patch, self.root)
+        agent.save(base, child, revised, key, edits)
+        return feedback.add(self.db, base, child, "매번 더 크게", "preference", name)[
+            "id"
+        ]
+
+    def test_approval_conflict_and_cancel(self):
+        settings = self.root / "current.json"
+        updated = self.root / "new.json"
+        settings.write_text('{"schema":1,"commercial":{"size":66}}')
+        self.vote("a", 70)
+        self.assertEqual(feedback.candidates(self.db)[0]["status"], "insufficient")
+        b = self.vote("b", 70)
+        (candidate,) = self.cli("candidates")
+        self.assertEqual(candidate["status"], "ready")
+        c = self.vote("c", 72)
+        self.assertEqual(
+            {r["status"] for r in feedback.candidates(self.db)}, {"conflict"}
+        )
+        with self.assertRaises(ValueError):
+            feedback.approve(self.db, candidate["id"], settings, updated)
+        feedback.cancel(self.db, c)
+        self.cli("approve", candidate["id"], "--settings", settings, "--out", updated)
+        self.assertEqual(
+            agent.read(updated),
+            dict(schema=1, commercial=dict(size=66), family=dict(diary_size=70)),
+        )
+        self.assertNotIn("family", agent.read(settings))
+        with self.assertRaises(FileExistsError):
+            feedback.approve(self.db, candidate["id"], settings, updated)
+        feedback.cancel(self.db, b)
+        with self.assertRaises(ValueError):
+            feedback.approve(
+                self.db, candidate["id"], settings, self.root / "stale.json"
+            )
+
+    def test_remember(self):
+        video, notes, qa = [
+            self.root / name for name in ("x-out.mp4", "notes.json", "qa.json")
+        ]
+        reel.render(agent.load(self.child), self.root, video, 360, False)
+        review = quality.template(self.child, video)
+        review.update(
+            editor="a",
+            reviewer="b",
+            decision="approve",
+            checks=dict.fromkeys(quality.CHECKS, True),
+            scores=quality.LIMITS,
+            evidence="synthetic",
+        )
+        notes.write_text(json.dumps(review))
+        test = quality.evaluate(self.child, video, notes, True)
+        qa.write_text(json.dumps(test))
+        command = [
+            "remember",
+            self.child,
+            video,
+            qa,
+            "--reason",
+            "구도 유지",
+            "--tags",
+            "도입",
+            "정면",
+        ]
+        self.assertTrue(self.cli(*command)["created"])
+        self.assertFalse(self.cli(*command)["created"])
+        (item,) = self.cli("search", "도입 static line")
+        self.assertEqual(item["project"], reel.digest(agent.load(self.child)))
+        self.assertEqual(item["sequence"][0]["subtitles"][0]["style"], "line")
+        self.assertFalse(feedback.search(self.db, "도입", "commercial"))
+        linked = self.root / "metrics.json"
+        row = dict(
+            platform="instagram",
+            post_id="p1",
+            views=42,
+            published_at="2020-01-01T12:00:00Z",
+            observed_at="2020-01-02T12:00:00Z",
+            age_hours=24.0,
+            project=test["project"],
+            sha256=test["sha256"],
+        )
+        linked.write_text(json.dumps(analytics.build([row])))
+        self.assertTrue(self.cli(*command, "--analytics", linked)["created"])
+        self.assertEqual(
+            feedback.search(self.db, "instagram")[0]["observations"][0]["views"], 42
+        )
+        linked.write_text(json.dumps(analytics.build([dict(row, sha256="0" * 64)])))
+        with self.assertRaises(ValueError):
+            feedback.remember(
+                self.db, self.child, video, qa, "reason", ["intro"], linked
+            )
+        test["passed"] = False
+        qa.write_text(json.dumps(test))
+        with self.assertRaises(ValueError):
+            feedback.remember(self.db, self.child, video, qa, "reason", ["intro"])
 
     def test_no_symlinks(self):
         link = self.root / "link.sqlite"

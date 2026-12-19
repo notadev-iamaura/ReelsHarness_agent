@@ -1,6 +1,13 @@
 """Source inventory, dialogue review, three source-backed boards and selection."""
 
-import argparse, json, math, sys, tempfile, subprocess, re, io
+import argparse
+import json
+import math
+import sys
+import tempfile
+import subprocess
+import re
+import io
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageOps, UnidentifiedImageError
 import cv2 as cv
@@ -242,10 +249,10 @@ def page(p, root, o):
                 lines[-1] += token
             else:
                 lines.append(token)
-        lines = [l.rstrip() for l in lines]
+        lines = [part.rstrip() for part in lines]
         check(len(lines) <= rows, "shorten description: " + t)
-        for i, l in enumerate(lines):
-            line(x, y + i * (size + 11), l, size, color, b, limit)
+        for i, part in enumerate(lines):
+            line(x, y + i * (size + 11), part, size, color, b, limit)
 
     total = sum(b["seconds"] for b in blocks)
     d.rectangle((0, 0, 1199, 12), fill=accent)

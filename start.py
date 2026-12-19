@@ -1,6 +1,7 @@
 """Create a new project from local videos and an existing visual preset."""
 
-import json, sys
+import json
+import sys
 from pathlib import Path
 from reel import check, srcinfo, validate
 

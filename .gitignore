@@ -93,3 +93,9 @@
 !/feedback.py
 !/test_feedback.py
 !/MEMORY.md
+!/analytics.py
+!/archive.py
+!/test_analytics.py
+!/test_archive.py
+!/ANALYTICS.md
+!/IMPLEMENTATION.md

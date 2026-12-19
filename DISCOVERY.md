@@ -114,3 +114,19 @@ python -B workflow.py record "$J/run.json" scan scan.json
 - reviews.json의 사건별 assets에서 preview가 가리키는 폴더의 프레임과 원본을 확인해 frames_checked, expression, action을 채운다. 관찰할 수 없는 표정은 보이지 않는다고 적는다. 음성이 있으면 원음을 직접 듣고 dialogue에 원본 초 단위 start, end와 speaker, text, status를 적는다. 확인된 checked 또는 confirmed만 사용한다. 대사가 필요 없으면 빈 배열과 skip_reason을 남긴다. 음성 감지 실패는 대사 부재로 해석하지 않는다.
 - 묶음별 privacy_safe와 필요한 audio_checked 확인 후 여섯 가지 ratings를 평가한다. 관찰 내용과 점수는 검토자가 정한다. rank는 미확인 묶음을 보류하고 기준을 통과한 후보와 점수를 반환한다. scan은 다시 순위를 계산한 뒤 승인된 후보의 파일만 작업 폴더로 복사하고 해시를 재검증한다.
 - 생성된 scan.json의 장면, 대사, 원본 해시와 연결 ID를 보존한다. 기획은 사본으로 시작한다. 수집 대기 목록과 검토 완료 이력은 바꾸지 않는다. 통합 테스트는 `python -B test_intake.py`로 실행한다.
+
+## 과거 촬영분과 저성과 게시물 재검토
+
+`archive.py`는 저장된 목록에서 기본 30일 이상 지난 촬영분만 새 비공개 대기 목록으로 분리한다. 촬영 시각은 보존한다. 새 대기 목록에서만 added_at에 수집 기준 시각을 넣어 오래된 원본도 기획 검토에 포함한다. 이전 추가 시각과 선택 이유는 archive.reasons에 남긴다. 원래 목록과 seen.json은 변경하지 않는다.
+
+```sh
+W=../private-discovery
+python -B archive.py "$W/inventory.json" "$W/archive-01" --min-days 30 \
+  --links "$W/projects.json" --metrics "$W/performance.json"
+python -B intake.py prepare "$W/archive-01/inventory.json" "$W/paths.json" "$W/review-01"
+```
+
+- 과거 원본만 살피려면 성과 옵션을 생략한다. 미검토분이 기본이며, 검토 이력이 있는 원본을 명시적으로 다시 볼 때 `--revisit 자산ID`를 반복할 수 있다. 촬영일과 자료 종류 제한은 그대로 적용한다.
+- projects.json의 형식은 `{"schema":1,"projects":{"프로젝트해시":{"assets":["원본ID"],"remade":false,"successful":false}},"excluded":[]}`이다. 키는 analytics.py의 project, 원본 ID는 해당 scan.json의 intake.assets에서 실제 사용한 자산 ID를 확인해 연결한다. 알려진 성공작, 재편집한 작품, 재사용 금지 원본은 꼭 기록한다. 파일명이 같다고 연결하지 않는다.
+- performance.json은 analytics.py가 만든 성과 이력이다. 연결된 게시물별 최신 관측을 같은 플랫폼에서 경과 시간이 ±20% 이내인 다른 게시물과 비교한다. 차이는 최대 24시간이며 비교 대상 게시물마다 가장 가까운 관측치 하나를 쓴다. 비교 대상이 3건 이상이고 연결한 모든 게시본의 조회수 백분위가 25 이하일 때만 저성과 후보에 넣는다. 표본이 부족하거나 지표가 없는 연결 작품은 보류한다.
+- 같은 원본이 성공작, 재편집작, 제외 목록에 있으면 재검토 요청이나 저성과 판단보다 우선해 제외한다. 다른 ID의 동일 내용은 양쪽에 SHA-256이 있어야 식별한다. 목록·검토 이력·프로젝트 연결 자료에 없는 사용 이력은 추측하지 않는다. 후보는 새 원본과 동일한 재생·사생활·음성 검토를 거친다. 자동 편집과 재게시는 수행하지 않는다.

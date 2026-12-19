@@ -1,7 +1,9 @@
 """Compare decoded frames and decoded audio across a single-caption change."""
 
 from pathlib import Path
-import subprocess as sp, sys, json, hashlib
+import subprocess as sp
+import sys
+import json
 
 
 def media(path, stream):

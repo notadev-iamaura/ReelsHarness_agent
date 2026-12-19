@@ -1,6 +1,12 @@
 """Agent interface. Read a checkpoint, plan a bounded edit, fork, render, verify."""
 
-import argparse, contextlib, copy, json, math, re, sys, tempfile
+import argparse
+import contextlib
+import copy
+import json
+import math
+import re
+import sys
 from pathlib import Path
 import reel
 from reel import check, digest, sha, frames, validate, FPS
@@ -102,9 +108,9 @@ def sane(field, v):
     if field in ["text", "style", "speaker"]:
         check(isinstance(v, str), "string required")
     if field in ("mute", "show_label", "immediate", "fade_out"):
-        check(type(v) == bool, "boolean required")
+        check(type(v) is bool, "boolean required")
     if field == "size":
-        check(type(v) == int and 34 <= v <= 115, "size 34..115")
+        check(type(v) is int and 34 <= v <= 115, "size 34..115")
     if field == "position":
         check(num(v) and 0.12 <= v <= 0.79, "position .12..79%")
     if field == "color":
@@ -119,7 +125,7 @@ def sane(field, v):
     if field == "blur":
         check(
             isinstance(v, list)
-            and all(len(box) == 4 and all(type(x) == int for x in box) for box in v),
+            and all(len(box) == 4 and all(type(x) is int for x in box) for box in v),
             "blur needs integer rectangles",
         )
 
