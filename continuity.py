@@ -39,6 +39,18 @@ def masks_for(c, beats):
             yield from b["blur"]
 
 
+def shot_window(beat, dialogue, duration):
+    """Use one source window for board times and draft cuts, including protected actions."""
+    at = beat["at"]
+    lo, hi = (dialogue["start"], dialogue["end"]) if dialogue else (at, at)
+    keep = beat.get("keep", [at, at])
+    first, last = min(lo, keep[0]), max(hi, keep[1])
+    length = min(duration, max(beat["seconds"], last - first, 1 / 30))
+    # Roundoff in midpoint arithmetic must never put the start after the first anchor.
+    start = min(first, max(0, (first + last - length) / 2), duration - length)
+    return start, min(duration, max(last, start + length))
+
+
 def make_draft(p, sel, mapping):
     """A beat is a reviewed moment, not an exact trim decision."""
     option = sel["option"]
@@ -70,13 +82,7 @@ def make_draft(p, sel, mapping):
                 and 0 <= d["start"] <= at < d["end"] <= duration,
                 "invalid quote " + key,
             )
-        # Avoid cutting off the quote even when the storyboard underestimated it.
-        lo, hi = (d["start"], d["end"]) if d else (at, at)
-        keep = b.get("keep", [at, at])
-        first, last = min(lo, keep[0]), max(hi, keep[1])
-        length = min(duration, max(b["seconds"], last - first, 1 / 30))
-        start = min(max(0, (first + last - length) / 2), duration - length)
-        end = min(duration, max(last, start + length))
+        start, end = shot_window(b, d, duration)
         masks = [pixels(box, width, height) for box in b.get("blur", [])]
         c.update(id=f"cut{i:02}", beat_id=key, start=start, end=end, blur=masks)
         if b.get("crop"):
@@ -104,8 +110,9 @@ def make_draft(p, sel, mapping):
             blur=copy.deepcopy(masks),
         )
         if "keep" in b:
-            entry["keep"] = list(keep)
+            entry["keep"] = list(b["keep"])
         if d:
+            lo, hi = d["start"], d["end"]
             entry.update(
                 quote=b["quote"],
                 text=d["text"],

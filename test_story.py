@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 import agent
+import continuity
 import discovery
 import intake
 import quality
@@ -105,6 +106,16 @@ class StoryTests(unittest.TestCase):
                 )
             )
         cls.p = p
+
+    def test_protected_boundary_and_board_duration(self):
+        # The chosen frame can coincide with the very beginning of a protected shot.
+        beat = dict(at=3.3, keep=[3.3, 5.5], seconds=0.25)
+        self.assertEqual(continuity.shot_window(beat, None, 6), (3.3, 5.5))
+        shots = self.p["options"][0]["beats"]
+        self.assertAlmostEqual(sb.board_seconds(self.p, shots[1]), 0.9)
+        self.assertAlmostEqual(sb.board_seconds(self.p, shots[2]), 0.8)
+        self.assertAlmostEqual(sum(sb.board_seconds(self.p, b) for b in shots), 2.0)
+        self.assertAlmostEqual(sb.board_seconds(self.p, dict(shots[0], seconds=10)), 3)
 
     def test_compare(self):
         r = sb.checkboards(self.p, self.root, comparing=True)

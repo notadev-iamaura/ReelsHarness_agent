@@ -13,7 +13,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageOps, UnidentifiedImageError
 import cv2 as cv
 from reel import check, sha, srcinfo, digest, FONT, validate
-from continuity import make_draft, pixels
+from continuity import make_draft, pixels, shot_window
 from story import beat_ids
 
 
@@ -228,6 +228,15 @@ def clock(sec):
     return f"{m:02}:{v // 1000:02}" + ("." + fraction if fraction else "")
 
 
+def board_seconds(p, beat):
+    media = p["sources"][beat["source"]]
+    if media["kind"] == "image":
+        return beat["seconds"]
+    dialogue = p["dialogue"][beat["quote"]] if beat.get("quote") else None
+    lo, hi = shot_window(beat, dialogue, media["duration"])
+    return hi - lo
+
+
 def page(p, root, o):
     ink = "#17263B"
     gray = "#516278"
@@ -263,7 +272,8 @@ def page(p, root, o):
         for i, part in enumerate(lines):
             line(x, y + i * (size + 11), part, size, color, b, limit)
 
-    total = sum(b["seconds"] for b in blocks)
+    lengths = [board_seconds(p, b) for b in blocks]
+    total = sum(lengths)
     d.rectangle((0, 0, 1199, 12), fill=accent)
     line(52, 54, p["subject"], 31, accent, True, 655)
     tag = "추천  ·  " if p["recommend"] == o["id"] else ""
@@ -303,13 +313,13 @@ def page(p, root, o):
         line(
             548,
             y + 39,
-            f"{at:g}–{at + b['seconds']:g}초     {b['label']}",
+            f"{at:g}–{at + lengths[n]:g}초     {b['label']}",
             30,
             accent,
             True,
             592,
         )
-        at += b["seconds"]
+        at += lengths[n]
         if b.get("quote"):
             q = p["dialogue"][b["quote"]]
             t = q["speaker"] + "   “" + q["text"] + "”"
