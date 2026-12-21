@@ -4,24 +4,14 @@ import copy
 import hashlib
 import json
 import math
-import re
+
+import story
+from story import beat_ids
 
 
 def require(condition, message):
     if not condition:
         raise ValueError(message)
-
-
-def beat_ids(option):
-    ids = [
-        b.get("id", f"{option['id']}{i:02}") for i, b in enumerate(option["beats"], 1)
-    ]
-    require(
-        all(isinstance(k, str) and re.fullmatch(r"[a-zA-Z0-9_-]+", k) for k in ids)
-        and len(ids) == len(set(ids)),
-        "invalid or duplicate beat id",
-    )
-    return ids
 
 
 def pixels(box, width, height):
@@ -37,6 +27,8 @@ def pixels(box, width, height):
 
 def signature(plan):
     payload = {k: plan[k] for k in ["schema", "board", "choice", "sources", "beats"]}
+    if "story" in plan:
+        payload["story"] = plan["story"]
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
 
@@ -55,6 +47,12 @@ def make_draft(p, sel, mapping):
     p["planning"] = plan = dict(
         schema=2, board=sel["id"], choice=sel["choice"], sources=mapping, beats=[]
     )
+    if "story" in option:
+        plan["story"] = copy.deepcopy(option["story"])
+        story.validate(
+            plan["story"],
+            beats=dict(zip(beat_ids(option), option["beats"], strict=True)),
+        )
     p["clips"] = []
     for i, (key, b) in enumerate(zip(beat_ids(option), option["beats"]), 1):
         source = mapping[b["source"]]
@@ -63,6 +61,7 @@ def make_draft(p, sel, mapping):
         height = int(2 * c["camera"][0][1])
         duration = c["end"]
         at = b["at"]
+        story.validate_beat(b, sel["sources"][b["source"]])
         d = sel["dialogue"][b["quote"]] if b.get("quote") else None
         if d:
             require(
@@ -73,9 +72,11 @@ def make_draft(p, sel, mapping):
             )
         # Avoid cutting off the quote even when the storyboard underestimated it.
         lo, hi = (d["start"], d["end"]) if d else (at, at)
-        length = min(duration, max(b["seconds"], hi - lo, 1 / 30))
-        start = min(max(0, (lo + hi - length) / 2), duration - length)
-        end = min(duration, max(hi, start + length))
+        keep = b.get("keep", [at, at])
+        first, last = min(lo, keep[0]), max(hi, keep[1])
+        length = min(duration, max(b["seconds"], last - first, 1 / 30))
+        start = min(max(0, (first + last - length) / 2), duration - length)
+        end = min(duration, max(last, start + length))
         masks = [pixels(box, width, height) for box in b.get("blur", [])]
         c.update(id=f"cut{i:02}", beat_id=key, start=start, end=end, blur=masks)
         if b.get("crop"):
@@ -102,6 +103,8 @@ def make_draft(p, sel, mapping):
             label=b["label"],
             blur=copy.deepcopy(masks),
         )
+        if "keep" in b:
+            entry["keep"] = list(keep)
         if d:
             entry.update(
                 quote=b["quote"],
@@ -121,9 +124,12 @@ def make_draft(p, sel, mapping):
                 show_label=True,
             )
             p["style"]["labels"].setdefault(d["speaker"], p["style"]["accent"])
+        elif b.get("visual_only"):
+            entry["visual_only"] = True
+            entry["cue"] = None
         else:
             q["text"] = entry["copy"] = b["copy"]
-        c["cues"] = [q]
+        c["cues"] = [] if entry.get("visual_only") else [q]
         plan["beats"].append(entry)
         p["clips"].append(c)
     for c in p["clips"]:
@@ -183,6 +189,8 @@ def validate_project(p, files):
             )
     ids = [b["id"] for b in beats]
     require(len(ids) == len(set(ids)), "duplicate storyboard beat")
+    if "story" in plan:
+        story.validate(plan["story"], beats=dict(zip(ids, beats, strict=True)))
     for c, b in zip(linked, beats):
         key = b["id"]
         require(
@@ -194,6 +202,15 @@ def validate_project(p, files):
             and c["start"] <= b["at"] < c["end"],
             "missing source moment " + key,
         )
+        if "keep" in b:
+            lo, hi = b["keep"]
+            require(
+                c["start"] <= lo + 1e-6 and c["end"] >= hi - 1e-6,
+                "protected action truncated " + key,
+            )
+        if b.get("visual_only"):
+            require(not c["cues"], "captions on visual-only beat " + key)
+            continue
         cues = [q for q in c["cues"] if q.get("beat_id") == key]
         require(
             len(cues) == 1 and cues[0]["id"] == b["cue"], "missing linked cue " + key

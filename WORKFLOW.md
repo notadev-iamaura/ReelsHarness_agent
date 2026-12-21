@@ -42,3 +42,5 @@ python -B workflow.py fork "$WORK/run.json" "$WORK/retry.json" --through snapsho
 진행 기록의 스키마 버전은 1이다. 작업 ID, 모드, 엔진 해시, 단계별 파일 경로·SHA-256과 연결 ID를 저장한다. `resume`은 파일을 다시 대조하고 완료 단계 `completed`, 다음 단계 `next`, 유효한 산출물 경로 `artifacts`, 연결된 ID `links`를 반환한다. `next=null`이면 끝난 작업이다. `problem`이 있으면 종료 코드 1과 함께 최초 누락·변경 단계를 돌려준다. 그 경우 먼저 동일 파일을 복구하거나 마지막 정상 단계까지 `fork`하고 이후 산출물을 새 이름으로 만든다. 초기화 지점은 `--through init`이다. 이전 기록은 바꾸지 않는다.
 
 새 대화나 장비에서는 같은 버전의 엔진과 같은 상대 경로의 작업 폴더가 필요하다. `run.json`은 원본과 결과물 자체를 포함하지 않는다. `pack.py`의 ZIP만 있으면 원본을 별도로 재연결한 뒤 `revision`을 시작한다. 사용자 선택 여부나 영상의 실제 내용은 재생과 대화로 확인해야 한다.
+
+가족 영상은 새 scan에 --story를 붙인다. 발굴에서 넘어온 scan.json은 다시 만들지 않는다. [근거와 시안 비교](.agents/skills/edit-reels/references/story.md)를 마치고 boards 단계의 comparison.json을 review.json 옆에 유지한다. 선택 뒤 seed의 story가 선택한 안과 일치하는지 검증한다.

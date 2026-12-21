@@ -9,6 +9,7 @@ from pathlib import Path
 
 import discovery as d
 import storyboard
+import story
 from discovery import require
 from reel import sha
 
@@ -45,7 +46,7 @@ def local(paths, name):
     return file
 
 
-def prepare(inventory, paths, batch):
+def prepare(inventory, paths, batch, story_mode=False):
     dest = fresh(batch)
     data, mapping = d.read(inventory), d.read(paths)
     pending, work = data["pending"], inventory.resolve().parent
@@ -56,6 +57,8 @@ def prepare(inventory, paths, batch):
     now, cfg = d.instant(data["last_run"]), d.config(work)
     # A queue snapshot is never proof of full coverage. No review cursor is advanced.
     report = d.plan(cfg, state, {"assets": list(pending.values())}, now)
+    if story_mode:
+        report["story_weights"] = story.WEIGHTS.copy()
     reviews, missing = {}, []
     with tempfile.TemporaryDirectory(dir=dest.parent) as name:
         tmp = Path(name)
@@ -110,7 +113,11 @@ def prepare(inventory, paths, batch):
                 "privacy_safe": None,
                 "audio_checked": None,
                 "assets": notes,
-                "ratings": dict.fromkeys(sorted(d.FACTORS)),
+                **(
+                    {"story": story.template()}
+                    if story_mode
+                    else {"ratings": dict.fromkeys(sorted(d.FACTORS))}
+                ),
             }
         report["events"] = [g for g in report["events"] if g["new"]]
         ticket = d.digest(report)
@@ -125,7 +132,7 @@ def prepare(inventory, paths, batch):
     }
 
 
-def complete(group, review):
+def complete(group, review, story_mode=False):
     """Keep an incomplete group out of the queue without blocking other events."""
     if group.get("blocked") or review.get("privacy_safe") is not True:
         return False
@@ -160,6 +167,15 @@ def complete(group, review):
             )
             storyboard.req(q["speaker"])
             storyboard.req(q["text"])
+    if story_mode:
+        card = review.get("story")
+        if (
+            not isinstance(card, dict)
+            or not card.get("choice")
+            or not all(card.get(k) for k in ("context", "question"))
+        ):
+            return False
+        return all(card.get("ratings", {}).get(k) is not None for k in story.WEIGHTS)
     return all(review.get("ratings", {}).get(k) is not None for k in d.FACTORS)
 
 
@@ -170,7 +186,7 @@ def rank(batch, reviews):
     for group in plan["events"]:
         event = group["event"]
         review = notes["events"].get(event, {})
-        if complete(group, review):
+        if complete(group, review, "story_weights" in plan):
             approved[event] = review
     result = d.rank(plan, approved)
     return (
@@ -225,6 +241,19 @@ def scan(batch, reviews, paths, event, job):
                         p["dialogue"][f"{sid}_q{i}"] = dict(line, source=sid)
                 else:
                     source.update(speech="skip", reason=item["skip_reason"])
+        if "story_weights" in plan:
+            p["story_mode"] = True
+            card = review["story"]
+            by_uid = {a["id"]: sid for sid, a in p["intake"]["assets"].items()}
+            p["intake"]["story"] = {
+                **card,
+                **{
+                    k: dict(card[k], source=by_uid[card[k]["source"]])
+                    for k in story.MOMENTS
+                    if card[k]
+                },
+            }
+            story.validate(p["intake"]["story"], sources=p["sources"])
         require(not storyboard.confirm(p, tmp), "unresolved speech")
         d.save(tmp / "scan.json", p)
         tmp.rename(dest)
@@ -243,6 +272,8 @@ def main():
         parser = sub.add_parser(fn.__name__)
         for field in fields.split():
             parser.add_argument(field, type=str if field == "event" else Path)
+        if fn is prepare:
+            parser.add_argument("--story", dest="story_mode", action="store_true")
         parser.set_defaults(fn=fn)
     args = vars(cli.parse_args())
     args.pop("operation")

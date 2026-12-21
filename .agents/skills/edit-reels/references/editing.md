@@ -15,3 +15,5 @@
 ## 구도와 발화 기준 자동 조정
 
 필요한 경우 DIRECTION.md를 참고해 direction.py edit.json --template notes.json으로 주석 양식을 만든다. 원음을 듣고 원본 기준 발화 구간, 실제 프레임의 얼굴·손·시선과 장면 감정을 기록한다. direction.py edit.json notes.json --out directed.json으로 편집표를 생성하고 구도와 배치를 직접 확인한 뒤 snapshot에 사용한다. 사용자가 고정한 구도와 시간을 우선한다.
+
+선택안의 planning.story와 원본 keep 구간을 보존한다. 지정 편집은 다시 기획하지 않고 사용자가 원한 동작이 빠지지 않았는지 확인한다. 결말이 손짓이면 직전의 망설임과 직후 상대의 반응도 확인하고 동작 전용 컷에는 자막을 덮지 않는다.

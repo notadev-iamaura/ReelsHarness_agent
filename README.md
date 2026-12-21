@@ -23,6 +23,10 @@
 
 인스타그램과 유튜브는 비공개로 내보낸 CSV·JSON을 사용한다. 영상 해석과 실제 재생 검토, 권한이 있는 에이전트 호출은 실행 환경에서 담당한다. 지표만으로 성과의 원인을 확정하지 않는다. 영상과 편집 자료의 공개 게시나 외부 공유는 수행하지 않는다.
 
+## 인물과 행동 중심의 새 가족 영상
+
+[기획 기준과 JSON 예시](.agents/skills/edit-reels/references/story.md)에 따라 새 가족 영상은 `intake.py prepare … --story` 또는 `storyboard.py scan … --story`로 시작한다. `storyboard.py compare brief.json`으로 A/B/C의 질문과 8항목 가중 점수를 비교한다. 선택한 장면의 동작 범위와 자막 없는 반응은 초안부터 검수까지 이어진다. 점수는 편집자가 입력한 가설이며 이전 프로젝트, 원본 대사, 사용자 선택을 바꾸지 않는다. `python -B test_story.py`로 합성 자료를 검증한다.
+
 ## 시작하기
 
 Debian 13, Python 3.12, Git, FFmpeg 7.1(libx264, AAC 포함), ffprobe, fonts-noto-cjk에서 확인했다. Python 가상 환경에서 아래 명령으로 설치하고 합성 영상으로 검사한다.

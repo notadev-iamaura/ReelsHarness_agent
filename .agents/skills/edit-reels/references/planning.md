@@ -18,3 +18,5 @@
 ### 선택과 편집표
 
 storyboard.py choose boards/review.json A selected.json에 실제 선택한 ID를 넣는다. storyboard.py seed selected.json raw.json은 선택 순서대로 원본을 자르고 장면마다 beat_id를 부여해 자막과 연결한다. 실제 음성 구간이 예상 길이보다 길면 전체 발화를 우선한다. 비율로 표시했던 가림 영역은 원본 픽셀로 변환된다. 반복된 원본도 장면별로 검토한다. 초안을 등록하고 새 사본에서 중복 재생, 앞뒤 호흡, 시간, 구도, 제목을 정밀 편집한다. 원본 사진에서 생성한 무음 MP4도 보관한다. 선택한 구성을 바꾸려면 합의한 안을 새로 선택한다.
+
+가족 영상의 신규 시안은 [행동과 관계](story.md)에 따라 scan에 --story를 추가하고 시안마다 근거 장면을 연결한다. compare 후 recommend를 채운다. visual_only인 별도 동작 컷은 quote와 copy를 생략한다.

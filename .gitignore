@@ -18,6 +18,8 @@
 /.github/workflows/*
 !/.github/workflows/check.yml
 !/storyboard.py
+!/story.py
+!/test_story.py
 
 # Reviewed project defaults and role definitions only.
 !/.codex/

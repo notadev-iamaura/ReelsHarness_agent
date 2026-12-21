@@ -14,6 +14,7 @@ import agent
 import pack
 import reel
 import storyboard
+import story
 from reel import check, sha, digest
 
 TAIL = ("snapshot", "render", "qa", "pack")
@@ -166,6 +167,21 @@ def evidence(root, step, file, current):
             return {k: (v["file"], v["sha256"]) for k, v in p["sources"].items()}
 
         check(identity(scan) == identity(brief), "board uses other sources")
+        if scan.get("story_mode"):
+            check(
+                brief.get("story_mode") is True
+                and scan.get("intake") == brief.get("intake"),
+                "missing story review",
+            )
+        if "story" in brief["options"][0]:
+            comparison = local(
+                root, file.with_name("comparison.json").relative_to(root)
+            )
+            check(
+                agent.read(comparison) == story.compare(brief["options"]),
+                "wrong story comparison",
+            )
+            files[comparison] = sha(comparison)
         refs["board"] = board["id"]
         for name in ("A.jpg", "B.jpg", "C.jpg", "storyboards.pdf"):
             artifact = local(root, file.with_name(name).relative_to(root))
@@ -190,7 +206,9 @@ def evidence(root, step, file, current):
         reel.validate(project, root)
         plan = project["planning"]
         check(
-            plan["choice"] == links["choice"] and plan["board"] == links["board"],
+            plan["choice"] == links["choice"]
+            and plan["board"] == links["board"]
+            and plan.get("story") == agent.read(prev["choose"])["option"].get("story"),
             "draft does not match selection",
         )
         refs["plan"] = plan["sha256"]

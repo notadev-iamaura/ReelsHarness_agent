@@ -5,3 +5,5 @@
 3. 통과한 뒤 pack.py pack 기준.json 결과.mp4 새이름_private.zip으로 비공개 묶음을 만든다. 원본과 사진에서 생성한 무음 소스는 ZIP에 없으므로 별도 보존한다. 작업 이력과 추가 후처리 파일도 비공개 보관한다. 최종 영상과 복원 자료를 구분해 전달한다.
 
 실패 시 RECOVERY.md에 따라 recovery.py status W/run.json으로 진단하고 마지막 정상 단계까지 branch로 분기한다. render가 다음 단계일 때 recovery.py render W/run.json --out result.mp4를 실행하면 기술 검사 후 render 단계도 등록된다. 이 경우 render를 중복 등록하지 않는다. 검수 실패를 임의로 통과시키지 않는다.
+
+planning.story가 있으면 [행동과 관계](story.md)의 watch 구간과 추가 검수 항목을 최종본에서 대조한다. 기획 배점과 재생 검수 결과를 따로 관리한다.

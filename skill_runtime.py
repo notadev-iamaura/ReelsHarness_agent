@@ -11,11 +11,11 @@ API = 2
 ROUTES = {
     "copy": ["growth"],
     "analysis": ["growth"],
-    "planning": ["planning"],
-    "new": ["planning", "editing", "review"],
+    "planning": ["planning", "story"],
+    "new": ["planning", "story", "editing", "review"],
     "direct": ["editing", "review"],
     "revision": ["revision", "review"],
-    "discovery": ["discovery"],
+    "discovery": ["discovery", "story"],
     "recovery": ["review"],
     "feedback": ["feedback"],
 }
@@ -36,6 +36,7 @@ BASE = [
     "storyboard.py",
 ]
 V2 = [
+    "story.py",
     "continuity.py",
     "scope.py",
     "provenance.py",

@@ -9,8 +9,8 @@ from pathlib import Path
 
 import agent
 import reel
+import story
 from reel import check, digest, sha
-
 
 LIMITS = dict(hook=20, story=20, dialogue=20, framing=15, sound=10, ending=15)
 CHECKS = ("playback", "privacy", "dialogue", "masks", "sync", "legibility", "brief")
@@ -32,12 +32,28 @@ def identity(base, video):
 
 
 def template(base, video):
+    project = agent.load(base)
+    plan = project.get("planning", {})
+    card = plan.get("story")
+    detail = {}
+    if card:
+        shots = {r["clip"]: r["at"] for r in agent.timeline(project)}
+        windows = {b["id"]: shots[b["clip"]] for b in plan["beats"]}
+        detail["watch"] = {
+            k: dict(
+                output_seconds=windows[card[k]["beat"]], observed=card[k]["observed"]
+            )
+            for k in story.MOMENTS
+            if card[k]
+        }
+        detail["question"] = card["question"]
     return dict(
+        **detail,
         **identity(base, video),
         editor="",
         reviewer="",
         decision=None,
-        checks=dict.fromkeys(CHECKS),
+        checks=dict.fromkeys(CHECKS + story.checks(card)),
         scores=dict.fromkeys(LIMITS),
         evidence="",
     )
@@ -96,7 +112,7 @@ def technical(base, video, ids):
     )
 
 
-def content(review, ids, independent=False):
+def content(review, ids, independent=False, card=None):
     check(all(review[k] == v for k, v in ids.items()), "stale review")
     for field in ("editor", "reviewer", "evidence"):
         check(
@@ -113,8 +129,9 @@ def content(review, ids, independent=False):
         ),
         "invalid or missing scores",
     )
-    check(set(checks) == set(CHECKS), "missing or unknown checks")
-    blockers = [name for name in CHECKS if checks[name] is not True]
+    required = CHECKS + story.checks(card)
+    check(set(checks) == set(required), "missing or unknown checks")
+    blockers = [name for name in required if checks[name] is not True]
     return dict(
         **{k: review[k] for k in ("editor", "reviewer", "evidence", "decision")},
         checks=checks,
@@ -143,7 +160,8 @@ def evaluate(base, video, review, independent=False):
         result["technical"] = dict(passed=False, error=str(exc))
         return result
     try:
-        result["content"] = content(agent.read(review), ids, independent)
+        card = agent.load(base).get("planning", {}).get("story")
+        result["content"] = content(agent.read(review), ids, independent, card)
         result["passed"] = result["content"]["passed"]
     except FAILURES as exc:
         result["content"] = dict(passed=False, error=str(exc))

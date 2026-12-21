@@ -130,3 +130,7 @@ python -B intake.py prepare "$W/archive-01/inventory.json" "$W/paths.json" "$W/r
 - projects.json의 형식은 `{"schema":1,"projects":{"프로젝트해시":{"assets":["원본ID"],"remade":false,"successful":false}},"excluded":[]}`이다. 키는 analytics.py의 project, 원본 ID는 해당 scan.json의 intake.assets에서 실제 사용한 자산 ID를 확인해 연결한다. 알려진 성공작, 재편집한 작품, 재사용 금지 원본은 꼭 기록한다. 파일명이 같다고 연결하지 않는다.
 - performance.json은 analytics.py가 만든 성과 이력이다. 연결된 게시물별 최신 관측을 같은 플랫폼에서 경과 시간이 ±20% 이내인 다른 게시물과 비교한다. 차이는 최대 24시간이며 비교 대상 게시물마다 가장 가까운 관측치 하나를 쓴다. 비교 대상이 3건 이상이고 연결한 모든 게시본의 조회수 백분위가 25 이하일 때만 저성과 후보에 넣는다. 표본이 부족하거나 지표가 없는 연결 작품은 보류한다.
 - 같은 원본이 성공작, 재편집작, 제외 목록에 있으면 재검토 요청이나 저성과 판단보다 우선해 제외한다. 다른 ID의 동일 내용은 양쪽에 SHA-256이 있어야 식별한다. 목록·검토 이력·프로젝트 연결 자료에 없는 사용 이력은 추측하지 않는다. 후보는 새 원본과 동일한 재생·사생활·음성 검토를 거친다. 자동 편집과 재게시는 수행하지 않는다.
+
+## 행동 중심 가족 영상 선별
+
+신규 가족 촬영분은 prepare에 --story를 붙여 [8항목 비교](.agents/skills/edit-reels/references/story.md)를 사용한다. 명시한 경우에만 기존 여섯 항목의 가중치를 대신한다. privacy_safe, frames_checked와 필요한 원음 검토를 먼저 확인한다. 발굴 당시의 선택·반응·직후 행동과 원본 초는 scan의 intake.story에 남고 각 시안이 참조하는 실제 장면과 대조한다. 같은 배치에 다른 척도를 섞지 않는다.

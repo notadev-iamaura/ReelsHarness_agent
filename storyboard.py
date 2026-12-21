@@ -1,6 +1,7 @@
 """Source inventory, dialogue review, three source-backed boards and selection."""
 
 import argparse
+import story
 import json
 import math
 import sys
@@ -12,7 +13,8 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageOps, UnidentifiedImageError
 import cv2 as cv
 from reel import check, sha, srcinfo, digest, FONT, validate
-from continuity import beat_ids, make_draft, pixels
+from continuity import make_draft, pixels
+from story import beat_ids
 
 
 def get(f):
@@ -28,9 +30,11 @@ def req(s):
     check(isinstance(s, str) and s.strip(), "missing text")
 
 
-def index(path, files):
+def index(path, files, story_mode=False):
     root = path.parent.resolve()
     p = dict(schema=1, subject="", sources={}, dialogue={}, options=[], recommend="")
+    if story_mode:
+        p["story_mode"] = True
     for i, item in enumerate(files, 1):
         f = item.resolve()
         rel = str(f.relative_to(root))
@@ -101,15 +105,14 @@ def confirm(p, root):
     return unresolved
 
 
-def checkboards(p, root):
+def checkboards(p, root, comparing=False):
     req(p["subject"])
     openlines = confirm(p, root)
     check(not openlines, "resolve or omit uncertain dialogue: " + ",".join(openlines))
     opts = p["options"]
     check(
         [o["id"] for o in opts] == list("ABC")
-        and p["recommend"] in "ABC"
-        and len(p["recommend"]) == 1,
+        and (comparing or p["recommend"] in list("ABC")),
         "need A, B, C and one recommendation",
     )
     for key in ["title", "angle"]:
@@ -128,9 +131,10 @@ def checkboards(p, root):
             for box in b.get("blur", []):
                 pixels(box, s["width"], s["height"])
             t = b["at"]
+            check(type(t) in (int, float) and math.isfinite(t), "invalid source time")
             duration = b["seconds"]
             check(
-                isinstance(duration, (int, float)) and 0 < duration <= 180,
+                type(duration) in (int, float) and 0 < duration <= 180,
                 "bad duration",
             )
             total += duration
@@ -142,6 +146,7 @@ def checkboards(p, root):
             refs.append((b["source"], t))
             req(b["action"])
             req(b["label"])
+            story.validate_beat(b, s)
             if b.get("quote"):
                 d = p["dialogue"][b["quote"]]
                 check(
@@ -151,7 +156,7 @@ def checkboards(p, root):
                     "quote not from this moment",
                 )
                 check(not b.get("copy"), "no transcript overrides")
-            else:
+            elif not b.get("visual_only"):
                 req(b["copy"])
             if b.get("crop"):
                 x, y, w, h = b["crop"]
@@ -168,6 +173,8 @@ def checkboards(p, root):
             check(len(set(refs)) >= 3, "use distinct frames")
         structures.add(tuple((b["source"], b["at"], b["action"]) for b in o["beats"]))
     check(len(structures) == 3, "vary the storytelling")
+    if comparing or p.get("story_mode") or any("story" in o for o in opts):
+        return story.compare(opts)
 
 
 def frame(path, s, b):
@@ -227,7 +234,9 @@ def page(p, root, o):
     paper = "#FCFBF7"
     accent = dict(A="#116957", B="#A23C33", C="#444B9F")[o["id"]]
     blocks = o["beats"]
-    im = Image.new("RGB", (1200, 476 + len(blocks) * 346), paper)
+    card = o.get("story")
+    extra = 130 if card else 0
+    im = Image.new("RGB", (1200, 476 + extra + len(blocks) * 346), paper)
     d = ImageDraw.Draw(im)
 
     def line(x, y, t, size, color=ink, b=True, limit=1040):
@@ -267,9 +276,16 @@ def page(p, root, o):
     )
     line(48, 124, o["title"], 63, ink, True, 1098)
     line(52, 228, o["angle"], 35, gray, False, 1094)
+    roles = {}
+    if card:
+        wrap(52, 292, card["question"], 32, accent, True, 1090, 2)
+        for k, role in zip(story.MOMENTS, ("선택", "반응", "그다음")):
+            if card[k]:
+                roles[card[k]["beat"]] = role
+    ids = beat_ids(o)
     at = 0
     for n, b in enumerate(blocks):
-        y = 303 + n * 346
+        y = 303 + extra + n * 346
         d.line((52, y, 1148, y), fill="#CED3DA", width=2)
         s = p["sources"][b["source"]]
         img = frame(root / s["file"], s, b)
@@ -281,6 +297,8 @@ def page(p, root, o):
         label = b["source"] + (
             "   " + clock(b["at"]) if s["kind"] == "video" else "   사진"
         )
+        if ids[n] in roles:
+            label += "   ·   " + roles[ids[n]]
         line(54, y + 309, label, 23, gray)
         line(
             548,
@@ -296,10 +314,10 @@ def page(p, root, o):
             q = p["dialogue"][b["quote"]]
             t = q["speaker"] + "   “" + q["text"] + "”"
         else:
-            t = b["copy"]
+            t = "동작만 · 자막 없음" if b.get("visual_only") else b["copy"]
         wrap(548, y + 103, t, 40, ink, True, 591, 2)
         wrap(548, y + 219, b["action"], 30, gray, False, 591, 2)
-    y = 308 + len(blocks) * 346
+    y = 308 + extra + len(blocks) * 346
     d.rounded_rectangle((48, y, 1152, y + 110), 23, fill=accent)
     line(80, y + 34, o["ending"], 34, "white", True, 1040)
     return im
@@ -308,11 +326,13 @@ def page(p, root, o):
 def export(path, folder):
     root = path.resolve().parent
     p = get(path)
-    checkboards(p, root)
+    comparison = checkboards(p, root)
     check(not folder.exists(), "use a fresh output directory")
     with tempfile.TemporaryDirectory(dir=folder.parent) as temp:
         tmp = Path(temp) / "boards"
         tmp.mkdir()
+        if comparison:
+            put(tmp / "comparison.json", comparison)
         pages = [page(p, root, o) for o in p["options"]]
         for i, pg in enumerate(pages):
             pg.save(tmp / ("ABC"[i] + ".jpg"), quality=93)
@@ -450,6 +470,8 @@ def main():
     a = sub.add_parser("scan")
     a.add_argument("brief", type=Path)
     a.add_argument("sources", type=Path, nargs="+")
+    a.add_argument("--story", action="store_true")
+    sub.add_parser("compare").add_argument("brief", type=Path)
     for name in ["check", "boards", "choose", "seed"]:
         a = sub.add_parser(name)
         a.add_argument("brief", type=Path)
@@ -460,7 +482,9 @@ def main():
     a = cli.parse_args()
     f = a.brief
     if a.action == "scan":
-        return index(f, a.sources)
+        return index(f, a.sources, a.story)
+    if a.action == "compare":
+        return checkboards(get(f), f.resolve().parent, comparing=True)
     if a.action == "check":
         p = get(f)
         pending = confirm(p, f.resolve().parent)

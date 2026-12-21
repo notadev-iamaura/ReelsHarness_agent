@@ -13,6 +13,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import story
+
 DEFAULT = Path(__file__).with_name("discovery.json")
 TYPES = {"screenshot", "screen_recording", "live_motion"}
 FACTORS = {"surprise", "interaction", "relatability", "hook", "share", "editability"}
@@ -270,6 +272,17 @@ def rank(report, reviews):
             any(r["audio_review"] for r in group["new"])
             and review.get("audio_checked") is not True
         ):
+            continue
+        if "story_weights" in report:
+            require(report["story_weights"] == story.WEIGHTS, "story rubric changed")
+            values = story.validate(
+                review.get("story"), sources={r["id"]: r["media"] for r in group["new"]}
+            )
+            score = values["score"]
+            if score >= c["minimum_score"]:
+                result.append(
+                    dict(event=key, **values, priority=score >= c["priority_score"])
+                )
             continue
         values = review["ratings"]
         require(
