@@ -4,6 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import agent
+import quality
 import reel
 from start import create
 from verify import media
@@ -42,6 +43,9 @@ def run(root, width=360):
         emotion="curious",
     )
     original["clips"][0]["cues"] = [cue]
+    original["clips"][0]["graphics"] = [
+        dict(kind="card", text="바다 산책", x=0.47, y=0.28, start=0.12, end=1.12)
+    ]
     agent.save(raw, root / "base.json", original, None, [])
 
     def output(p, name, clean=False):
@@ -77,6 +81,16 @@ def run(root, width=360):
     assert a == media(copy, "v") and a != b and a != media(clean, "v")
     assert left.with_suffix(".srt").read_text() == right.with_suffix(".srt").read_text()
     assert agent.read(root / "child.json")["clips"][0]["cues"][0]["text"] == cue["text"]
+    review = quality.template(root / "base.json", left)
+    assert all(k in review["checks"] for k in quality.DESIGN_CHECKS)
+    assert not review["visual_review"]
+    original["clips"][0]["graphics"][0]["y"] = 0.71
+    assert (
+        quality.inspect_design(original, agent.read(left.with_suffix(".report.json")))[
+            0
+        ]["kind"]
+        == "caption_overlap"
+    )
     print("PASS", width, stats)
 
 

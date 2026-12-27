@@ -14,6 +14,7 @@ from pathlib import Path
 import provenance
 import design
 import typography
+import motion
 import cv2 as cv
 import numpy as np
 from PIL import Image, ImageFont, ImageDraw, ImageFilter
@@ -289,6 +290,14 @@ def validate(p, root):
                 0 <= x < x + w <= file["width"] and 0 <= y < y + h <= file["height"],
                 "bad blur region",
             )
+        if "graphics" in c:
+            motion.validate(c["graphics"], d)
+            for graphic in c["graphics"]:
+                motion.bounds(graphic, 1080, 1920)
+                i = math.ceil(graphic["start"] * FPS)
+                check(
+                    i < frames(c) and i / FPS < graphic["end"], "graphic has no frame"
+                )
         tracks = {}
         for q in sorted(c["cues"], key=lambda q: q["start"]):
             caption_check(q)
@@ -875,6 +884,8 @@ def shot(c, src, width, sty, file, clean):
                 strip[:] = strip * fade + soft * (1 - fade)
             if tone:
                 frame = cv.LUT(frame, lut)
+            if not clean and c.get("graphics"):
+                motion.paint(frame, c["graphics"], t)
             for q, palette, graph in masks:
                 if not q["start"] <= t < q["end"]:
                     continue
@@ -1083,7 +1094,7 @@ def render(p, root, out, width, clean):
         "engine": sha(Path(__file__)),
         "environment": provenance.environment(FONT),
         "visual_modules": {
-            m.__name__: sha(Path(m.__file__)) for m in (design, typography)
+            m.__name__: sha(Path(m.__file__)) for m in (design, typography, motion)
         },
         "sourceSizes": {
             name: src["path"].stat().st_size for name, src in files.items()
@@ -1116,6 +1127,8 @@ def render(p, root, out, width, clean):
                 layers["tone"] = p["style"].get("tone", "original")
             if not clean and "heart" in c:
                 layers["heart"] = c["heart"]
+            if not clean and c.get("graphics"):
+                layers["graphics"] = c["graphics"]
             if not clean and c["cues"]:
                 layers.update(cues=c["cues"], style=p["style"])
             key = digest(

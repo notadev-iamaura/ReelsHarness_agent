@@ -23,3 +23,27 @@
 - emotion은 neutral, playful, surprise, warm, calm, curious, urgent 중 선택한다. 생략 시 neutral이다. 대사의 화자명과 기본 강조색은 등록된 화자색을 따른다.
 - at은 컷 시작이 아닌 자막 시작 기준 초다. 같은 낱말이 반복되면 occurrence를 1부터 센다. reveal은 발화에 맞춰 표시, pop은 5프레임 안팎 확대 후 복귀, fade는 4프레임 안팎의 등장이다. scale은 1~1.3, 색상은 #RRGGBB로 제한한다. 들리기 전 답을 감춰야 하면 답을 포함한 말꼬리까지 함께 지연한다. SRT에는 원문과 자막 전체 시각이 유지된다.
 - 자막이 있는 영상은 report.json의 shots[].design에서 자막별 min_before, min_after, low_contrast, worst_at(컷 기준 초), fallback을 확인한다. 불투명한 글자 중심 픽셀의 밝기 대비 하위 10%를 기준으로 필요한 부분만 자동 보정한다. 압축 전 4.5가 목표다. 미달·표본 누락·글꼴 대체는 실제 완성본에서 확인한다. 영상 시작, 발화 직전과 직후, 가장 낮은 대비 시점과 엔딩을 검수한다.
+
+## 참고 영상과 모션
+
+참고 파일이 주어졌으면 비공개 작업 폴더에서 다음을 실행한다. 웹 주소만 있고 파일 접근이 없으면 직접 확인한 화면의 관찰 범위를 적고 자동 측정치로 채우지 않는다.
+
+```sh
+python -B "$E/reference.py" sample.mp4 --out breakdown --fps 12 --events observed.json
+```
+
+관찰 파일이 없으면 --events를 생략한다. 예시는 [{"kind":"hook","start":0,"type":"question"},{"kind":"caption","start":0.4,"end":1.3,"type":"pop"}]이다. 후킹, 자막, 반전, 반응은 직접 관찰한 항목만 넣고 제목과 대사는 기록하지 않는다. reference.json과 VIDEO.md에서 추정 컷·대표색·화면 변화·확대 배율·무음을 확인한다. 플래시, 가림, 움직이는 피사체, 정지 화면은 오차를 낼 수 있다. 원본에 맞는 기법 한 가지와 관찰할 지점을 고르고, 다른 영상의 사건이나 그래픽을 옮기지 않는다.
+
+컷별 graphics 배열은 컷 안에서만 유효하다. start/end는 초, 색은 color로 지정하며 위치는 화면 비율이다. 가족 일상은 기본적으로 비워 둔다. 협찬 영상에서는 제일 중요한 정보 하나를 보여준다.
+
+```json
+[{"kind":"card","x":0.47,"y":0.28,"start":0.2,"end":1.8,"text":"산책로 입구","detail":"호수 방향"}]
+```
+
+- arrow는 x,y에서 x2,y2까지, circle은 중심 x,y와 짧은 변 기준 반지름 r이다. bars는 중심 x,y와 실제 근거가 있는 labels 2개, values 2개를 사용한다. route는 points에 위치 쌍을 2~12개 넣는다.
+- 동시 3개 이하. 얼굴·손·이름과 겹치지 않게 한다. 결과의 visual_review 시각과 주변을 확인하고 graphic_clearance, word_timing, color_contrast, visual_hierarchy를 실제로 검수한 뒤에만 승인한다. 가림은 자동 추정하지 않는다. 부분 수정에서는 해당 컷에 graphics 배열 전체를 전달한다.
+- 추가적인 HTML 타이틀이 필요한 경우에만 준비된 로컬 HyperFrames와 Chromium을 쓴다. 0.10.76에서 검증했다. 필요하면 HYPERFRAMES_BROWSER_PATH를 실행 파일로 지정한다. 일반 렌더는 이 도구에 의존하지 않는다.
+```sh
+python -B "$E/hf_bridge.py" master.mp4 --label "산책로" --at 1 --seconds 1.5 --out extra --cli /absolute/path/to/hyperframes
+```
+별도 산출물 extra/composite.mp4는 재인코딩한 후처리본이다. 검수된 기준본과 분리해서 receipt.json, HTML, layer.mov를 함께 보관하고 실제 영상에서 시작·종료·가림·폰트·오디오를 다시 확인한다. 수정할 때 기준본에서 효과를 한 번만 적용한다. 후처리본에 기준본 보고서를 재사용하지 않는다.

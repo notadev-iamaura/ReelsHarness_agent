@@ -15,7 +15,7 @@ from scope import verify_cues
 from continuity import confirm_edits
 
 ENGINE = sha(Path(reel.__file__))
-VIS = {"camera", "blur", "anchor", "reaction", "settle", "heart"}
+VIS = {"camera", "blur", "anchor", "reaction", "settle", "heart", "graphics"}
 SOUND = {"gain", "mute"}
 CUE = {
     "start",

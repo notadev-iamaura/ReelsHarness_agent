@@ -36,6 +36,9 @@ BASE = [
     "storyboard.py",
 ]
 V2 = [
+    "motion.py",
+    "reference.py",
+    "hf_bridge.py",
     "design.py",
     "typography.py",
     "story.py",

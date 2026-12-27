@@ -108,3 +108,11 @@
 !/test_typography.py
 !/test_design.py
 !/test_visual.py
+
+# Reference breakdown and animated overlays
+!/motion.py
+!/reference.py
+!/hf_bridge.py
+!/test_motion.py
+!/test_reference.py
+!/test_bridge.py
