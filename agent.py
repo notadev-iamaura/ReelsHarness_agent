@@ -29,6 +29,9 @@ CUE = {
     "show_label",
     "immediate",
     "fade_out",
+    "font",
+    "emotion",
+    "spans",
 }
 
 

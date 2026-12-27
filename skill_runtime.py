@@ -12,8 +12,8 @@ ROUTES = {
     "copy": ["growth"],
     "analysis": ["growth"],
     "planning": ["planning", "story"],
-    "new": ["planning", "story", "editing", "review"],
-    "direct": ["editing", "review"],
+    "new": ["planning", "story", "editing", "design", "review"],
+    "direct": ["editing", "design", "review"],
     "revision": ["revision", "review"],
     "discovery": ["discovery", "story"],
     "recovery": ["review"],
@@ -36,6 +36,8 @@ BASE = [
     "storyboard.py",
 ]
 V2 = [
+    "design.py",
+    "typography.py",
     "story.py",
     "continuity.py",
     "scope.py",

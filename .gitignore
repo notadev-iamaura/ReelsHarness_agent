@@ -101,3 +101,10 @@
 !/test_archive.py
 !/ANALYTICS.md
 !/IMPLEMENTATION.md
+
+# Typography and background contrast
+!/typography.py
+!/design.py
+!/test_typography.py
+!/test_design.py
+!/test_visual.py

@@ -2,7 +2,7 @@
 
 import cv2 as cv
 import numpy as np
-from reel import FPS, check, frames, overlay
+from reel import FPS, check, frames, overlay, styled
 
 # x264 CRF 17 may change predictions outside the caption, even in later
 # frames. Measure coherent local errors and whole-frame drift separately.
@@ -14,9 +14,17 @@ MAX_MEAN = 5.0
 def _masks(project, clip, targets, width):
     for cue in clip["cues"]:
         if cue["id"] in targets:
-            x, y, _, alpha = overlay(cue, project["style"], width)
-            h, w = alpha.shape[:2]
-            yield cue, np.s_[y : y + h, x : x + w], alpha[:, :, 0] > 0
+            style = project["style"]
+            changing = styled(cue, style)
+
+            def area(when, q=cue, st=style):
+                graphic = overlay(q, st, width, when)
+                if graphic is not None:
+                    x, y, _, alpha = graphic
+                    h, w = alpha.shape[:2]
+                    return np.s_[y : y + h, x : x + w], alpha[:, :, 0] > 0
+
+            yield cue, area, None if changing else area(None)
 
 
 def _compare(pair, masks, visible, width, when, index):
@@ -27,8 +35,12 @@ def _compare(pair, masks, visible, width, when, index):
         images.append(frame)
     delta = cv.absdiff(*images)
     allowed = np.zeros(delta.shape[:2], dtype=np.uint8)
-    for cue, box, alpha in masks:
+    for cue, area, fixed in masks:
         if cue["start"] <= when < cue["end"]:
+            mask = fixed or area(when)
+            if mask is None:
+                continue
+            box, alpha = mask
             allowed[box][alpha] = 1
             if np.count_nonzero(delta[box][alpha] > 4) >= 6:
                 visible.add(cue["id"])
