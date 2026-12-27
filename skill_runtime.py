@@ -38,6 +38,7 @@ BASE = [
 V2 = [
     "motion.py",
     "reference.py",
+    "refdb.py",
     "hf_bridge.py",
     "design.py",
     "typography.py",

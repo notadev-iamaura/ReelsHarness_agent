@@ -15,7 +15,7 @@ from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageColor, ImageDraw, ImageFont
 
 _FIELDS = {
     "arrow": {"x", "y", "x2", "y2"},
@@ -23,10 +23,20 @@ _FIELDS = {
     "card": {"x", "y", "text"},
     "bars": {"x", "y", "labels", "values"},
     "route": {"points"},
+    "route3d": {"x", "y", "size", "points"},
+    "pin3d": {"x", "y", "size"},
+    "object3d": {"x", "y", "size"},
 }
 _COMMON = {"kind", "start", "end", "color"}
 _NAVY = "#122235"
 _WHITE = "#FFFEF9"
+# The entire scene fits a radius-1.25 sphere. With nearest camera at 3.8
+# and fixed focal length 1.32, the projected radius stays below 0.46.
+_CAMERA = {
+    "yaw": (-360, 360, [-25, 35]),
+    "pitch": (5, 80, [49, 34]),
+    "distance": (3.8, 7, [4.8, 4.0]),
+}
 
 
 def _check(condition, why):
@@ -58,6 +68,28 @@ def validate(graphics, duration):
         k = g.get("kind")
         _check(isinstance(k, str) and k in _FIELDS, "unknown kind")
         optional = {"detail"} if k == "card" else set()
+        if k.endswith("3d"):
+            optional.add("camera")
+            if k == "object3d":
+                optional.add("shape")
+                _check(
+                    g.get("shape", "cube") in ("cube", "octahedron"), "unknown 3D shape"
+                )
+            _check(_num(g.get("size")) and 0.16 <= g["size"] <= 0.70, "invalid 3D size")
+            camera = g.get("camera", {})
+            _check(
+                isinstance(camera, dict) and set(camera) <= set(_CAMERA),
+                "unknown camera control",
+            )
+            for key, pair in camera.items():
+                low, high, _ = _CAMERA[key]
+                _check(
+                    isinstance(pair, list)
+                    and len(pair) == 2
+                    and all(_num(v) and low <= v <= high for v in pair),
+                    "invalid camera " + key,
+                )
+
         _check(
             _FIELDS[k] <= set(g) <= _FIELDS[k] | _COMMON | optional,
             "check " + k + " fields",
@@ -104,7 +136,7 @@ def validate(graphics, duration):
                 and max(values) > 0,
                 "two nonnegative values required, one positive",
             )
-        elif k == "route":
+        elif k in ("route", "route3d"):
             points = g["points"]
             _check(
                 isinstance(points, list)
@@ -130,10 +162,12 @@ def bounds(graphic, width, height):
     g = graphic
     side = min(width, height)
     k = g["kind"]
-    if k in ("card", "bars", "circle"):
+    if k in ("card", "bars", "circle") or k.endswith("3d"):
         x, y = g["x"] * width, g["y"] * height
         if k == "circle":
             a = b = side * (g["r"] + 0.012)
+        elif k.endswith("3d"):
+            a = b = side * g["size"] / 2
         else:
             a = side * 0.33
             b = side * (0.08 if k == "card" else 0.11)
@@ -306,6 +340,8 @@ def _path(draw, g, point, u, ink, progress):
 def _layer(raw, width, height, progress, folder):
     g = json.loads(raw)
     x, y, x2, y2 = bounds(g, width, height)
+    if g["kind"].endswith("3d"):
+        return x, y, _scene(g, x2 - x, y2 - y, progress)
     scale = 2 if min(width, height) <= 1080 else 1
     w, h = (x2 - x) * scale, (y2 - y) * scale
     u = min(width, height) * scale
@@ -339,8 +375,12 @@ def paint(frame, graphics, t):
             "bars": 0.62,
             "card": 0.24,
             "arrow": 0.32,
-        }[g["kind"]]
-        phase = min(1, (elapsed + 1 / 60) / min(draw_time, duration * 0.65))
+        }.get(g["kind"])
+        phase = (
+            elapsed / duration
+            if draw_time is None
+            else min(1, (elapsed + 1 / 60) / min(draw_time, duration * 0.65))
+        )
         progress = phase * phase * (3 - 2 * phase)
         fade = min(0.12, duration * 0.22)
         opacity = min(1, (elapsed + 1 / 30) / fade, (duration - elapsed) / fade)
@@ -356,3 +396,185 @@ def paint(frame, graphics, t):
             .clip(0, 255)
             .astype(np.uint8)
         )
+
+
+def _solid(x, y, z, a, b, c, ink):
+    """Six world-space faces of an axis-aligned cuboid."""
+    points = [
+        (x + i * a, y + j * b, z + k * c)
+        for i, j, k in itertools.product((-1, 1), repeat=3)
+    ]
+    for face in (
+        (0, 1, 3, 2),
+        (4, 6, 7, 5),
+        (0, 4, 5, 1),
+        (2, 3, 7, 6),
+        (0, 2, 6, 4),
+        (1, 5, 7, 3),
+    ):
+        yield [points[i] for i in face], ink
+
+
+def _ring(x, y, z, r, sides=12):
+    return [
+        (
+            x + r * math.cos(i * math.tau / sides),
+            y,
+            z + r * math.sin(i * math.tau / sides),
+        )
+        for i in range(sides)
+    ]
+
+
+def _pin(x, y, z, radius, ink):
+    """Tapered stake and faceted beacon built from coaxial rings."""
+    previous = [(x, y, z)] * 12
+    for level, scale, paint in [
+        (1.9, 0.94, ink),
+        (2.22, 1, ink),
+        (2.5, 0.95, ink),
+        (2.8, 0.73, ink),
+        (2.95, 0.46, _WHITE),
+    ]:
+        ring = _ring(x, y + radius * level, z, radius * scale)
+        for i in range(12):
+            face = [previous[i - 1], ring[i - 1], ring[i]]
+            if previous[i] != previous[i - 1]:
+                face.append(previous[i])
+            yield face, paint
+        previous = ring
+    yield previous, _NAVY
+
+
+def _track(points, progress, ink):
+    # A schematic raised route on a gridded plinth. No geographic inference.
+    yield from _solid(0, -0.225, 0, 0.85, 0.08, 0.85, "#255B76")
+    for n in range(-2, 3):
+        k = n * 0.31
+        yield (
+            [
+                (k - 0.006, -0.142, -0.8),
+                (k + 0.006, -0.142, -0.8),
+                (k + 0.006, -0.142, 0.8),
+                (k - 0.006, -0.142, 0.8),
+            ],
+            "#467F93",
+        )
+        yield (
+            [
+                (-0.8, -0.141, k - 0.006),
+                (-0.8, -0.141, k + 0.006),
+                (0.8, -0.141, k + 0.006),
+                (0.8, -0.141, k - 0.006),
+            ],
+            "#467F93",
+        )
+    route = [((x - 0.5) * 1.44, (z - 0.5) * 1.44) for x, z in points]
+    lengths = [math.dist(a, b) for a, b in itertools.pairwise(route)]
+    left = min(1, progress / 0.86) * sum(lengths)
+    x, z = route[0]
+    for (px, pz), (qx, qz), distance in zip(route, route[1:], lengths):
+        if distance <= 1e-8:
+            continue
+        delta = min(1, left / distance)
+        x, z = px + (qx - px) * delta, pz + (qz - pz) * delta
+        a, b = 0.034 * (qz - pz) / distance, -0.034 * (qx - px) / distance
+        yield (
+            [
+                (px + a, -0.11, pz + b),
+                (x + a, -0.11, z + b),
+                (x - a, -0.11, z - b),
+                (px - a, -0.11, pz - b),
+            ],
+            ink,
+        )
+        yield _ring(px, -0.10, pz, 0.058), _WHITE
+        left -= distance
+        if left <= 0:
+            break
+    yield _ring(x, -0.09, z, 0.09), _NAVY
+    yield _ring(x, -0.08, z, 0.056), _WHITE
+    yield from _pin(x, -0.07, z, 0.17, ink)
+
+
+def _mesh(g, progress):
+    ink = g.get("color", "#FFDC76")
+    if g["kind"] == "route3d":
+        yield from _track(g["points"], progress, ink)
+    elif g["kind"] == "pin3d":
+        yield _ring(0, -0.88, 0, 0.69, 24), _NAVY
+        yield _ring(0, -0.87, 0, 0.51, 24), "#4B738E"
+        yield _ring(0, -0.86, 0, 0.32, 24), _WHITE
+        yield from _pin(0, -0.85, 0, 0.575, ink)
+    elif g.get("shape", "cube") == "cube":
+        yield from _solid(0, 0, 0, 0.71, 0.71, 0.71, ink)
+    else:
+        ring = _ring(0, 0, 0, 1.2, 4)
+        for i in range(4):
+            for y in (-1.22, 1.22):
+                yield [ring[i - 1], ring[i], (0, y, 0)], ink
+
+
+def _raster(image, zbuf, triangle, rgb):
+    """Z-test perspective triangles, interpolating inverse depth in screen space."""
+    (x0, y0, u0), (x1, y1, u1), (x2, y2, u2) = triangle
+    det = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2)
+    if abs(det) < 1e-8:
+        return
+    left, top = max(0, math.floor(min(x0, x1, x2))), max(0, math.floor(min(y0, y1, y2)))
+    right, bottom = (
+        min(image.shape[1], math.ceil(max(x0, x1, x2))),
+        min(image.shape[0], math.ceil(max(y0, y1, y2))),
+    )
+    xs = (np.arange(left, right, dtype="f") + 0.5) - x2
+    ys = (np.arange(top, bottom, dtype="f")[:, None] + 0.5) - y2
+    a = ((y1 - y2) * xs + (x2 - x1) * ys) / det
+    b = ((y2 - y0) * xs + (x0 - x2) * ys) / det
+    c = 1 - a - b
+    depth = a * u0 + b * u1 + c * u2
+    patch = zbuf[top:bottom, left:right]
+    visible = (a >= -1e-6) & (b >= -1e-6) & (c >= -1e-6) & (depth > patch)
+    patch[visible] = depth[visible]
+    image[top:bottom, left:right][visible] = (*rgb, 255)
+
+
+def _scene(g, width, height, progress):
+    """Perspective camera orbits and dollies about the world origin."""
+
+    def control(key):
+        a, b = g.get("camera", {}).get(key, _CAMERA[key][2])
+        return a + (b - a) * progress
+
+    yaw, pitch = math.radians(control("yaw")), math.radians(control("pitch"))
+    distance = control("distance")
+    sy, cy, sp, cp = math.sin(yaw), math.cos(yaw), math.sin(pitch), math.cos(pitch)
+    # Rows are camera-right, down and forward in world coordinates.
+    view = np.array([[cy, 0, -sy], [sy * sp, -cp, cy * sp], [-sy * cp, -sp, -cy * cp]])
+    scale = 2 if max(width, height) <= 640 else 1
+    w, h = width * scale, height * scale
+    image = np.zeros((h, w, 4), np.uint8)
+    zbuf = np.zeros((h, w), np.float32)
+    for face, ink in _mesh(g, progress):
+        vertices = np.asarray(face)
+        normal = np.cross(vertices[1] - vertices[0], vertices[2] - vertices[0])
+        magnitude = np.linalg.norm(normal)
+        if magnitude < 1e-9:
+            continue
+        normal /= magnitude
+        # Two-sided facets lit from upper left, no dependence on face order.
+        camera = -distance * view[2] - vertices[0]
+        if np.dot(camera, normal) < 0:
+            normal *= -1
+        diffuse = max(0, normal @ [-0.50, 0.82, 0.28])
+        shade = 0.58 + 0.49 * diffuse
+        rgb = np.clip(np.array(ImageColor.getrgb(ink)) * shade, 0, 255).astype(np.uint8)
+        pos = vertices @ view.T
+        pos[:, 2] = 1 / (distance + pos[:, 2])
+        pos[:, :2] = pos[:, :2] * (1.32 * min(w, h)) * pos[:, 2:] + [w / 2, h / 2]
+        for j in range(2, len(pos)):
+            _raster(image, zbuf, pos[[0, j - 1, j]], rgb)
+    if scale == 1:
+        return image
+    return np.asarray(
+        Image.fromarray(image).resize((width, height), Image.Resampling.LANCZOS)
+    )

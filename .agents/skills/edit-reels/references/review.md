@@ -7,3 +7,5 @@
 실패 시 RECOVERY.md에 따라 recovery.py status W/run.json으로 진단하고 마지막 정상 단계까지 branch로 분기한다. render가 다음 단계일 때 recovery.py render W/run.json --out result.mp4를 실행하면 기술 검사 후 render 단계도 등록된다. 이 경우 render를 중복 등록하지 않는다. 검수 실패를 임의로 통과시키지 않는다.
 
 planning.story가 있으면 [행동과 관계](story.md)의 watch 구간과 추가 검수 항목을 최종본에서 대조한다. 기획 배점과 재생 검수 결과를 따로 관리한다.
+
+시각 연출이 적용되면 [디자인과 모션](design.md)의 네 항목도 검수한다. visual_review의 시각은 자동 검출한 물체나 인물이 아닌 레이아웃 충돌 후보와 대비 주의 구간이므로 재생 근거를 남긴다.

@@ -116,3 +116,8 @@
 !/test_motion.py
 !/test_reference.py
 !/test_bridge.py
+
+# Private reference index and edit outcomes
+!/refdb.py
+!/test_refdb.py
+!/test_camera_metrics.py

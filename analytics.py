@@ -154,6 +154,94 @@ def percentile(row, rows):
     )
 
 
+def edit_features(p):
+    """No caption, label, source path or free-form note is copied to the log."""
+    marks = []
+    kinds = set()
+    names = set()
+    frame = 0
+    for c in p["clips"]:
+
+        def record(event, t):
+            marks.append(dict(event=event, at=round(frame / FPS + t, 5)))
+
+        for q in c["cues"]:
+            if q["style"] == "title":
+                record("title_out", q["end"])
+            for span in q.get("spans", []):
+                effect = span.get("motion", "reveal")
+                kinds.add(effect)
+                record(effect, q["start"] + span.get("at", 0))
+        for g in c.get("graphics", []):
+            names.add(g["kind"])
+            record(g["kind"], g["start"])
+        for key in ("reaction", "settle"):
+            if key in c:
+                record(key, c[key]["times"][0])
+        for k in c.get("camera_path", []):
+            record("keyframe", k[0])
+        frame += frames(c)
+    return dict(
+        design=p["style"].get("design", "legacy"),
+        timed_words=bool(kinds),
+        graphic_overlay=bool(names),
+        spatial_graphics=any(n.endswith("3d") for n in names),
+        word_motion=sorted(kinds),
+        graphic_kinds=sorted(names),
+        events=sorted(marks, key=lambda m: m["at"]),
+    )
+
+
+def retention_events(item, curve):
+    """Use surrounding observations, never synthesize intermediate retention."""
+    check(
+        curve.get("platform") == item["platform"]
+        and curve.get("post_id") == item["post_id"]
+        and curve.get("sha256") == item["sha256"]
+        and stamp(curve["observed_at"]) == stamp(item["observed_at"]),
+        "retention must match this upload, version and observation time",
+    )
+    values = curve["points"]
+    check(
+        isinstance(values, list) and len(values) >= 2,
+        "need at least two retention samples",
+    )
+    last = -1
+    for row in values:
+        check(
+            isinstance(row, list)
+            and len(row) == 2
+            and all(
+                type(v) in (int, float) and math.isfinite(v) and v >= 0 for v in row
+            )
+            and last < row[0] <= item["features"]["duration_seconds"],
+            "invalid retention points",
+        )
+        last = row[0]
+    from bisect import bisect_left, bisect_right
+
+    times = [r[0] for r in values]
+    out = []
+    for m in item["features"].get("events", []):
+        i = bisect_left(times, m["at"]) - 1
+        j = bisect_right(times, m["at"])
+        measured = (
+            i >= 0
+            and j < len(times)
+            and m["at"] - times[i] <= 2
+            and times[j] - m["at"] <= 2
+        )
+        out.append(
+            dict(
+                **m,
+                before=values[i] if measured else None,
+                after=values[j] if measured else None,
+                delta_pp=round(values[j][1] - values[i][1], 4) if measured else None,
+            )
+        )
+    return out
+
+
 def link(snapshot, video, platform, post_id, published_at, features=None):
     """Bind one published version. Older renders need no execution of old code."""
     p = agent.read(snapshot)
@@ -185,6 +273,7 @@ def link(snapshot, video, platform, post_id, published_at, features=None):
     )
     features = dict(
         features,
+        **edit_features(p),
         cuts=len(clips),
         duration_seconds=n / FPS,
         profile=p["style"].get("profile", "default"),
@@ -192,7 +281,10 @@ def link(snapshot, video, platform, post_id, published_at, features=None):
             q["style"] == "title" and q["start"] == 0 for q in clips[0]["cues"]
         ),
         motion=any(
-            c.get("reaction") or c.get("settle") or c["camera"][0] != c["camera"][1]
+            c.get("camera_path")
+            or c.get("reaction")
+            or c.get("settle")
+            or c["camera"][0] != c["camera"][1]
             for c in clips
         ),
     )
@@ -343,6 +435,10 @@ def analyze(rows, platform, post_id):
     for feature, label in (
         ("title_at_start", "첫 프레임 제목 표시"),
         ("motion", "카메라 움직임"),
+        ("design", "디자인 유형"),
+        ("timed_words", "단어별 등장 또는 강조"),
+        ("graphic_overlay", "모션그래픽"),
+        ("spatial_graphics", "3D 그래픽"),
         ("opening", "도입 유형"),
         ("ending", "결말 유형"),
     ):
@@ -351,18 +447,36 @@ def analyze(rows, platform, post_id):
         others = [r for r in group if feature in r.get("features", {})]
         split = {}
         for r in others:
-            split.setdefault(r["features"][feature], []).append(r["views"])
-        observations["comparisons"][feature] = [
-            dict(value=k, n=len(v), median_views=median(v)) for k, v in split.items()
-        ]
+            split.setdefault(r["features"][feature], []).append(r)
+
+        def summary(k, v):
+            def rate(metric):
+                vals = [
+                    1000 * z[metric] / z["views"]
+                    for z in v
+                    if z.get(metric) is not None and z["views"]
+                ]
+                return dict(
+                    n=len(vals), median=round(median(vals), 4) if vals else None
+                )
+
+            return dict(
+                value=k,
+                n=len(v),
+                median_views=median(z["views"] for z in v),
+                shares_per_1000=rate("shares"),
+                saves_per_1000=rate("saves"),
+            )
+
+        observations["comparisons"][feature] = [summary(k, v) for k, v in split.items()]
         current = features[feature]
         available = [k for k in split if k != current and len(split[k]) >= 3]
         if hypothesis is None and len(split.get(current, [])) >= 3 and available:
             alternate = max(available, key=lambda k: len(split[k]))
             factor = feature
             current_median, other_median = (
-                median(split[current]),
-                median(split[alternate]),
+                median(z["views"] for z in split[current]),
+                median(z["views"] for z in split[alternate]),
             )
             if current_median == other_median:
                 hypothesis = (
@@ -431,6 +545,7 @@ def main():
             cmd.add_argument("--history", type=Path)
         else:
             cmd.add_argument("history", type=Path)
+            cmd.add_argument("--retention", type=Path)
     a = parser.parse_args()
     summary = None
     if a.action == "link":
@@ -453,6 +568,11 @@ def main():
         summary = dict(records=len(obj["rows"]), unmatched=skipped)
     else:
         obj = analyze(load(a.history), a.platform, a.post_id)
+        if a.retention:
+            obs = obj["observation"]
+            obs["retention_events"] = retention_events(
+                obs["post"], agent.read(a.retention)
+            )
     if a.out:
         save(a.out, obj)
         if summary:

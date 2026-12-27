@@ -43,9 +43,25 @@ def examples():
     ]
 
 
+def spatial_examples():
+    return [
+        dict(start=0.1, end=2, x=0.47, y=0.42, size=0.5, **g)
+        for g in [
+            {"kind": "pin3d"},
+            {"kind": "object3d", "shape": "cube"},
+            {"kind": "object3d", "shape": "octahedron"},
+            {
+                "kind": "route3d",
+                "points": [[0.1, 0.7], [0.45, 0.15], [0.9, 0.6]],
+                "camera": {"yaw": [-25, 35], "pitch": [50, 35], "distance": [5, 4]},
+            },
+        ]
+    ]
+
+
 class MotionTest(unittest.TestCase):
     def test_reusable_geometry_and_time(self):
-        for g in examples():
+        for g in examples() + spatial_examples():
             original = copy.deepcopy(g)
             motion.validate([g], 2)
             for w, h in [(360, 640), (1080, 1920), (1920, 1080)]:
@@ -116,6 +132,68 @@ class MotionTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             motion.validate([g] * 4, 2)
         motion.validate([g] * 3 + [dict(g, start=2, end=3)], 3)
+
+    def test_depth_independent_of_draw_order(self):
+        red = (242, 23, 56)
+        blue = (21, 56, 234)
+        front = [(0, 0, 0.7), (42, 0, 0.1), (0, 42, 0.7)]
+        rear = [(0, 0, 0.4), (42, 0, 0.4), (0, 42, 0.4)]
+        # The triangles intersect. A simple near-to-far sort cannot handle this.
+        faces = [(front, red), (rear, blue)]
+        for order in (faces, faces[::-1]):
+            rgba = np.zeros((44, 44, 4), np.uint8)
+            depth = np.zeros((44, 44), np.float32)
+            for points, color in order:
+                motion._raster(rgba, depth, points, color)
+            self.assertEqual(tuple(rgba[2, 2, :3]), red)
+            self.assertEqual(tuple(rgba[2, 30, :3]), blue)
+
+    def test_orbit_and_dolly(self):
+        g = spatial_examples()[1]
+        fixed = {"yaw": [26, 26], "pitch": [28, 28], "distance": [6, 6]}
+
+        def render(pair):
+            return motion._scene(dict(g, camera=fixed), 160, 160, pair)
+
+        before = render(0)
+        np.testing.assert_array_equal(before, render(1))
+        fixed["distance"] = [6, 4]
+        close = render(1)
+        self.assertGreater(
+            np.count_nonzero(close[..., 3] > 128),
+            2 * np.count_nonzero(before[..., 3] > 128),
+        )
+        fixed["yaw"] = [26, -30]
+        self.assertTrue(np.any(render(1) != close))
+
+    def test_spatial_bounds_preserve_ink(self):
+        for g in spatial_examples():
+            for yaw, pitch in [(0, 5), (45, 36), (180, 80), (-130, 18)]:
+                g["camera"] = {
+                    "yaw": [yaw, yaw],
+                    "pitch": [pitch, pitch],
+                    "distance": [3.8, 3.8],
+                }
+                layer = motion._scene(g, 112, 112, 0.5)
+                self.assertFalse(
+                    layer[[0, -1], :, 3].any() or layer[:, [0, -1], 3].any()
+                )
+
+    def test_spatial_schema(self):
+        pin, cube, _, route = spatial_examples()
+        for bad in [
+            dict(pin, size=1),
+            dict(pin, size=None),
+            dict(pin, camera={"fov": [2, 10]}),
+            dict(cube, shape="sphere"),
+            dict(route, camera={"yaw": [0, float("inf")]}),
+            dict(route, points=[[0, 0], [1, 2]]),
+            dict(pin, camera={"pitch": 10}),
+            dict(pin, camera={"distance": [0, 8]}),
+            dict(route, shape="cube"),
+        ]:
+            with self.subTest(g=bad), self.assertRaises(ValueError):
+                motion.validate([bad], 2)
 
 
 if __name__ == "__main__":

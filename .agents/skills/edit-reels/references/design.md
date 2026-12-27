@@ -47,3 +47,26 @@ python -B "$E/reference.py" sample.mp4 --out breakdown --fps 12 --events observe
 python -B "$E/hf_bridge.py" master.mp4 --label "산책로" --at 1 --seconds 1.5 --out extra --cli /absolute/path/to/hyperframes
 ```
 별도 산출물 extra/composite.mp4는 재인코딩한 후처리본이다. 검수된 기준본과 분리해서 receipt.json, HTML, layer.mov를 함께 보관하고 실제 영상에서 시작·종료·가림·폰트·오디오를 다시 확인한다. 수정할 때 기준본에서 효과를 한 번만 적용한다. 후처리본에 기준본 보고서를 재사용하지 않는다.
+
+## 비공개 레퍼런스 색인
+
+허용된 비공개 작업 폴더에서만 관리한다. 다른 폴더의 DB를 자동으로 가져오지 않는다. 첫 등록 전 한 번만 init을 실행한다.
+
+```sh
+python -B "$E/refdb.py" init references.sqlite
+python -B "$E/refdb.py" add references.sqlite breakdown/reference.json --type travel --tags visual
+python -B "$E/refdb.py" search references.sqlite --type travel --min-seconds 5 --limit 5
+python -B "$E/refdb.py" recommend references.sqlite draft/reference.json --type travel --limit 3
+```
+
+태그는 reference.py의 분류값으로 제한한다. 원본, 대사, 원본 경로는 저장하지 않는다. DB에는 원본 식별 해시가 있으므로 비공개로 취급한다. 비교할 시안도 같은 표본율로 분석한다. distance가 작을수록 측정한 편집 특성이 가깝다. delta는 참고본 수치에서 시안 수치를 뺀 값이다. 길이와 박자가 비슷해도 실제 반응과 대사가 우선이다.
+
+## 여행과 설명 영상의 입체 연출
+
+graphics에 pin3d, object3d, route3d를 선택할 수 있다. object3d의 shape는 cube 또는 octahedron이다. size는 짧은 변의 0.16~0.70이다. 아래 경로는 3차원 평면 위의 개략도다. 위경도나 실제 지도에 해당하지 않는다. camera의 yaw, pitch는 도 단위, distance는 장면 단위이며 시작과 종료 값을 준다.
+
+```json
+{"kind":"route3d","start":0.2,"end":2.8,"x":0.47,"y":0.42,"size":0.5,"points":[[0.1,0.7],[0.45,0.15],[0.9,0.6]],"camera":{"yaw":[-25,35],"pitch":[50,35],"distance":[5,4]}}
+```
+
+별도로 일반·여행 컷에서 camera_path는 [컷 안의 초, 원본 중심 x, 원본 중심 y, 잘라낼 폭] 배열을 2~24개 받는다. 시작·끝 좌표는 camera와 일치해야 한다. 장면 앞뒤를 정지하고 중간만 부드럽게 이동할 수 있다. 예시는 3초짜리 1080×1920 원본에 [[0.3,540,960,1080],[1.5,560,920,880],[2.6,540,960,1080]]이다. family 프로필과 reaction, settle에는 함께 쓰지 않는다. 촬영된 표정과 손, 가림 범위를 먼저 확인한다.

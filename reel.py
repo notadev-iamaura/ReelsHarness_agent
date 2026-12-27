@@ -118,6 +118,33 @@ def check_motion(p):
     moves = 0
     for c in p["clips"]:
         a, b = c["camera"]
+        if "camera_path" in c:
+            keys = c["camera_path"]
+            check(
+                not family and not {"reaction", "settle"}.intersection(c),
+                "camera path requires a dedicated travel or general shot",
+            )
+            check(
+                isinstance(keys, list) and 2 <= len(keys) <= 24,
+                "camera path needs 2–24 keyframes",
+            )
+            previous = -1
+            for step in keys:
+                check(
+                    isinstance(step, list)
+                    and len(step) == 4
+                    and all(type(t) in (float, int) and math.isfinite(t) for t in step),
+                    "expected [seconds,center_x,center_y,crop_width]",
+                )
+                check(
+                    0 <= step[0] <= frames(c) / FPS
+                    and step[0] - previous >= 1 / FPS - 1e-7,
+                    "camera path time outside clip or unordered",
+                )
+                previous = step[0]
+            check(
+                keys[0][1:] == a and keys[-1][1:] == b, "camera path endpoints disagree"
+            )
         z = c.get("reaction")
         if family:
             check(
@@ -196,6 +223,17 @@ def check_motion(p):
 
 def camera_at(c, i):
     a, b = c["camera"]
+    if "camera_path" in c:
+        t = i / FPS
+        keys = c["camera_path"]
+        if t <= keys[0][0]:
+            return tuple(a)
+        for left, right in zip(keys, keys[1:]):
+            if t <= right[0]:
+                f = ease((t - left[0]) / (right[0] - left[0]))
+                x, y = (left[j] + (right[j] - left[j]) * f for j in (1, 2))
+                return x, y, left[3] * (right[3] / left[3]) ** f
+        return tuple(b)
     z = c.get("reaction")
     if "settle" in c:
         start, arrive = c["settle"]["times"]
@@ -276,8 +314,10 @@ def validate(p, root):
             0 <= c.get("anchor", 0.46) <= 1 and len(c["camera"]) == 2,
             "camera needs start and end positions",
         )
-        for x, y, w in c["camera"] + (
-            [c[k]["target"] for k in ("reaction", "settle") if c.get(k)]
+        for x, y, w in (
+            c["camera"]
+            + [k[1:] for k in c.get("camera_path", [])]
+            + ([c[k]["target"] for k in ("reaction", "settle") if c.get(k)])
         ):
             check(
                 0 <= x <= file["width"]
@@ -1116,6 +1156,7 @@ def render(p, root, out, width, clean):
                     "start",
                     "end",
                     "camera",
+                    "camera_path",
                     "anchor",
                     "blur",
                     "reaction",
