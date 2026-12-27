@@ -15,7 +15,16 @@ from scope import verify_cues
 from continuity import confirm_edits
 
 ENGINE = sha(Path(reel.__file__))
-VIS = {"camera", "blur", "anchor", "reaction", "settle", "heart"}
+VIS = {
+    "camera_path",
+    "camera",
+    "blur",
+    "anchor",
+    "reaction",
+    "settle",
+    "heart",
+    "graphics",
+}
 SOUND = {"gain", "mute"}
 CUE = {
     "start",
@@ -29,6 +38,9 @@ CUE = {
     "show_label",
     "immediate",
     "fade_out",
+    "font",
+    "emotion",
+    "spans",
 }
 
 

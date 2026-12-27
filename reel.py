@@ -12,6 +12,9 @@ import tempfile
 import time
 from pathlib import Path
 import provenance
+import design
+import typography
+import motion
 import cv2 as cv
 import numpy as np
 from PIL import Image, ImageFont, ImageDraw, ImageFilter
@@ -115,6 +118,33 @@ def check_motion(p):
     moves = 0
     for c in p["clips"]:
         a, b = c["camera"]
+        if "camera_path" in c:
+            keys = c["camera_path"]
+            check(
+                not family and not {"reaction", "settle"}.intersection(c),
+                "camera path requires a dedicated travel or general shot",
+            )
+            check(
+                isinstance(keys, list) and 2 <= len(keys) <= 24,
+                "camera path needs 2–24 keyframes",
+            )
+            previous = -1
+            for step in keys:
+                check(
+                    isinstance(step, list)
+                    and len(step) == 4
+                    and all(type(t) in (float, int) and math.isfinite(t) for t in step),
+                    "expected [seconds,center_x,center_y,crop_width]",
+                )
+                check(
+                    0 <= step[0] <= frames(c) / FPS
+                    and step[0] - previous >= 1 / FPS - 1e-7,
+                    "camera path time outside clip or unordered",
+                )
+                previous = step[0]
+            check(
+                keys[0][1:] == a and keys[-1][1:] == b, "camera path endpoints disagree"
+            )
         z = c.get("reaction")
         if family:
             check(
@@ -193,6 +223,17 @@ def check_motion(p):
 
 def camera_at(c, i):
     a, b = c["camera"]
+    if "camera_path" in c:
+        t = i / FPS
+        keys = c["camera_path"]
+        if t <= keys[0][0]:
+            return tuple(a)
+        for left, right in zip(keys, keys[1:]):
+            if t <= right[0]:
+                f = ease((t - left[0]) / (right[0] - left[0]))
+                x, y = (left[j] + (right[j] - left[j]) * f for j in (1, 2))
+                return x, y, left[3] * (right[3] / left[3]) ** f
+        return tuple(b)
     z = c.get("reaction")
     if "settle" in c:
         start, arrive = c["settle"]["times"]
@@ -220,6 +261,11 @@ def validate(p, root):
     seen = set()
     sty = p["style"]
     check_motion(p)
+    if "design" in sty:
+        check(
+            isinstance(sty["design"], str) and sty["design"] in design.PRESETS,
+            "unknown design preset",
+        )
     if diary(sty):
         check(
             type(sty.get("diary_size", sty["size"])) is int
@@ -268,8 +314,10 @@ def validate(p, root):
             0 <= c.get("anchor", 0.46) <= 1 and len(c["camera"]) == 2,
             "camera needs start and end positions",
         )
-        for x, y, w in c["camera"] + (
-            [c[k]["target"] for k in ("reaction", "settle") if c.get(k)]
+        for x, y, w in (
+            c["camera"]
+            + [k[1:] for k in c.get("camera_path", [])]
+            + ([c[k]["target"] for k in ("reaction", "settle") if c.get(k)])
         ):
             check(
                 0 <= x <= file["width"]
@@ -282,6 +330,14 @@ def validate(p, root):
                 0 <= x < x + w <= file["width"] and 0 <= y < y + h <= file["height"],
                 "bad blur region",
             )
+        if "graphics" in c:
+            motion.validate(c["graphics"], d)
+            for graphic in c["graphics"]:
+                motion.bounds(graphic, 1080, 1920)
+                i = math.ceil(graphic["start"] * FPS)
+                check(
+                    i < frames(c) and i / FPS < graphic["end"], "graphic has no frame"
+                )
         tracks = {}
         for q in sorted(c["cues"], key=lambda q: q["start"]):
             caption_check(q)
@@ -296,9 +352,13 @@ def validate(p, root):
                 check(34 <= q.get("size", sty["size"]) <= 115, "bad caption size")
             style = q["style"]
             if p.get("dialogue_policy", {}).get("labels") == "all":
-                if style == "line" or (style in ("lyric", "focus") and q.get("speaker")):
-                    check(q.get("speaker") and q.get("show_label", True),
-                          "speaker label required " + q["id"])
+                if style == "line" or (
+                    style in ("lyric", "focus") and q.get("speaker")
+                ):
+                    check(
+                        q.get("speaker") and q.get("show_label", True),
+                        "speaker label required " + q["id"],
+                    )
             track = "top" if style in ("title", "aside") else "bottom"
             check(
                 q["id"] not in seen
@@ -317,9 +377,21 @@ def validate(p, root):
             check(
                 not q.get("speaker") or q["speaker"] in sty["labels"], "unknown speaker"
             )
+            if styled(q, sty):
+                typography.validate(*design.resolve(q, sty))
+                # Time is sampled at frame starts. A span cannot fall between
+                # the last visible frame and a fractional out point.
+                last = min(frames(c), math.ceil(q["end"] * FPS)) - 1
+                check(
+                    last / FPS + 1e-9
+                    >= q["start"]
+                    + max([0] + [s.get("at", 0) for s in q.get("spans", [])]),
+                    "no visible frame for span or cue " + q["id"],
+                )
             tracks[track] = q["end"]
             seen.add(q["id"])
     from continuity import validate_project
+
     validate_project(p, files)
     return files
 
@@ -452,7 +524,9 @@ def diary_overlay(q, sty, width):
             mark.resize((92, 56), Image.Resampling.LANCZOS), (center - 46, y - 120)
         )
     left, a, r, b = im.getbbox()
-    check(left >= 70 and r <= 930 and a >= 155 and b <= 1500, "unsafe overlay " + q["id"])
+    check(
+        left >= 70 and r <= 930 and a >= 155 and b <= 1500, "unsafe overlay " + q["id"]
+    )
     foreground = im.crop((left - 28, a - 25, r + 28, b + 32))
     mask = foreground.getchannel("A")
     sh = Image.new("RGBA", foreground.size, (16, 12, 10, 0))
@@ -565,7 +639,19 @@ def night_palette():
     ).astype("uint8")[None, :, :]
 
 
-def overlay(q, sty, width):
+def styled(q, sty):
+    return "design" in sty or any(k in q for k in ("spans", "font", "emotion"))
+
+
+def overlay(q, sty, width, t=None):
+    if styled(q, sty):
+        cue, palette = design.resolve(q, sty)
+        return typography.render(
+            cue,
+            palette,
+            width,
+            math.nextafter(cue["end"], -math.inf) if t is None else t,
+        )
     if diary(sty):
         return diary_overlay(q, sty, width)
     height = width * 16 // 9
@@ -701,7 +787,17 @@ def shot(c, src, width, sty, file, clean):
     height = width * 16 // 9
     tone = diary(sty) and sty.get("tone") == "night"
     lut = night_palette() if tone else None
-    masks = [] if clean else [(q, overlay(q, sty, width)) for q in c["cues"]]
+    masks = (
+        []
+        if clean
+        else [
+            (*design.resolve(q, sty), None)
+            if styled(q, sty)
+            else (q, None, overlay(q, sty, width))
+            for q in c["cues"]
+        ]
+    )
+    stats = {}
     video = cv.VideoCapture(str(src["path"]))
     video.set(cv.CAP_PROP_POS_MSEC, c["start"] * 1000)
     ok, g = video.read()
@@ -828,9 +924,43 @@ def shot(c, src, width, sty, file, clean):
                 strip[:] = strip * fade + soft * (1 - fade)
             if tone:
                 frame = cv.LUT(frame, lut)
-            for q, graph in masks:
-                if q["start"] <= t < q["end"]:
-                    paint(frame, q, graph, t)
+            if not clean and c.get("graphics"):
+                motion.paint(frame, c["graphics"], t)
+            for q, palette, graph in masks:
+                if not q["start"] <= t < q["end"]:
+                    continue
+                if palette is not None:
+                    graph = typography.render(q, palette, width, t)
+                    if graph is None:
+                        continue
+                    measure = design.protect(frame, graph)
+                    entry = stats.setdefault(
+                        q["id"],
+                        dict(
+                            frames=0,
+                            adjusted=0,
+                            low_contrast=0,
+                            sampled=0,
+                            min_before=None,
+                            min_after=None,
+                            font=q.get("font"),
+                            fallback=q.get("font") == "hand"
+                            and not (FONT / "FamilyHand.ttf").is_file(),
+                        ),
+                    )
+                    entry["frames"] += 1
+                    if measure["samples"]:
+                        entry["sampled"] += 1
+                        for side in ("before", "after"):
+                            k = "min_" + side
+                            ratio = float(measure["contrast_" + side])
+                            if entry[k] is None or ratio < entry[k]:
+                                entry[k] = round(ratio, 3)
+                                if side == "after":
+                                    entry["worst_at"] = round(t, 4)
+                        entry["adjusted"] += int(measure["adjusted"])
+                        entry["low_contrast"] += int(measure["review"])
+                paint(frame, q, graph, t)
             if not clean and "heart" in c:
                 draw_heart(frame, c["heart"], t)
             proc.stdin.write(frame.tobytes())
@@ -838,6 +968,7 @@ def shot(c, src, width, sty, file, clean):
         proc.stdin.close()
         video.release()
         check(proc.wait() == 0, "encode error")
+    return stats
 
 
 def cached_audio(path):
@@ -1002,6 +1133,9 @@ def render(p, root, out, width, clean):
     report = {
         "engine": sha(Path(__file__)),
         "environment": provenance.environment(FONT),
+        "visual_modules": {
+            m.__name__: sha(Path(m.__file__)) for m in (design, typography, motion)
+        },
         "sourceSizes": {
             name: src["path"].stat().st_size for name, src in files.items()
         },
@@ -1022,6 +1156,7 @@ def render(p, root, out, width, clean):
                     "start",
                     "end",
                     "camera",
+                    "camera_path",
                     "anchor",
                     "blur",
                     "reaction",
@@ -1033,11 +1168,14 @@ def render(p, root, out, width, clean):
                 layers["tone"] = p["style"].get("tone", "original")
             if not clean and "heart" in c:
                 layers["heart"] = c["heart"]
+            if not clean and c.get("graphics"):
+                layers["graphics"] = c["graphics"]
             if not clean and c["cues"]:
                 layers.update(cues=c["cues"], style=p["style"])
             key = digest(
                 [
                     report["engine"],
+                    report["visual_modules"],
                     report["environment"]["fingerprint"],
                     src["sha256"],
                     width,
@@ -1046,18 +1184,36 @@ def render(p, root, out, width, clean):
                 ]
             )
             file = cache / (key + ".mp4")
+            meta = file.with_suffix(".design.json")
+            needs_stats = not clean and any(styled(q, p["style"]) for q in c["cues"])
             reuse = file.exists()
+            stats = {}
+            if reuse and needs_stats:
+                try:
+                    saved = json.loads(meta.read_text())
+                    reuse = saved["sha256"] == sha(file) and saved["key"] == key
+                    stats = saved["design"]
+                except (OSError, ValueError, TypeError, KeyError):
+                    reuse = False
             if not reuse:
                 tmp = work / "shot.mp4"
-                shot(c, src, width, p["style"], tmp, clean)
+                stats = shot(c, src, width, p["style"], tmp, clean)
                 check(
                     int(probe(tmp)["streams"][0]["nb_frames"]) == frames(c), "bad clip"
                 )
                 tmp.replace(file)
+                if needs_stats:
+                    draft = work / "meta.json"
+                    draft.write_text(
+                        json.dumps(dict(key=key, sha256=sha(file), design=stats))
+                    )
+                    draft.replace(meta)
             print("reuse" if reuse else "built", c["id"], clock / FPS, flush=True)
             report["shots"].append(
                 dict(id=c["id"], at=clock / FPS, hash=key, reused=reuse)
             )
+            if needs_stats:
+                report["shots"][-1]["design"] = stats
             clock += frames(c)
             ls.append("file '../" + file.name + "'")
         (work / "files.txt").write_text("\n".join(ls) + "\n")
@@ -1137,7 +1293,10 @@ def main():
         check(not q.get("locked") or args.confirmed, "confirmed dialogue is locked")
         if args.confirmed:
             from continuity import confirm_edits
-            confirm_edits(p, [dict(cue=key, field="text", before=q["text"], after=value)])
+
+            confirm_edits(
+                p, [dict(cue=key, field="text", before=q["text"], after=value)]
+            )
         q["text"] = value
         validate(p, root)
         args.out.write_text(

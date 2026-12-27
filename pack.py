@@ -173,6 +173,19 @@ def restore(archive, folder, sources=None, strict_env=False):
                 == {name for name in m if name.startswith(".cache/")},
                 "rendered segments do not match project",
             )
+            # Recover the private contrast summary with its matching shot.
+            for item in report["shots"]:
+                if "design" in item:
+                    segment = base / ".cache" / (item["hash"] + ".mp4")
+                    segment.with_suffix(".design.json").write_text(
+                        json.dumps(
+                            dict(
+                                key=item["hash"],
+                                sha256=sha(segment),
+                                design=item["design"],
+                            )
+                        )
+                    )
             mismatch = provenance.compare(report.get("environment"), FONT)
             if mismatch:
                 message = "render environment differs: " + ", ".join(mismatch)

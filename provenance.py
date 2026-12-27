@@ -15,6 +15,7 @@ FONTS = (
     "NotoSansCJK-Regular.ttc",
     "NotoSerifCJK-Bold.ttc",
     "NotoSerifCJK-Regular.ttc",
+    "FamilyHand.ttf",
 )
 PACKAGES = ("numpy", "opencv-python-headless", "pillow")
 

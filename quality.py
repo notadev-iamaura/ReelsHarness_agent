@@ -8,6 +8,7 @@ from fractions import Fraction
 from pathlib import Path
 
 import agent
+import motion
 import reel
 import story
 from reel import check, digest, sha
@@ -31,11 +32,85 @@ def identity(base, video):
     return dict(schema=1, project=digest(agent.load(base)), sha256=sha(video))
 
 
+DESIGN_CHECKS = (
+    "graphic_clearance",
+    "word_timing",
+    "color_contrast",
+    "visual_hierarchy",
+)
+
+
+def has_art(project):
+    return "design" in project["style"] or any(
+        c.get("graphics") or any(reel.styled(q, project["style"]) for q in c["cues"])
+        for c in project["clips"]
+    )
+
+
+def inspect_design(project, report):
+    """Suggest review positions. Bounding boxes are conservative, not detections."""
+    warnings = []
+    width = report["width"]
+    height = width * 16 // 9
+    for clip, shot in zip(project["clips"], report["shots"], strict=True):
+        offset = shot["at"]
+
+        def warn(kind, item, t):
+            warnings.append(
+                dict(kind=kind, clip=clip["id"], item=item, at=round(offset + t, 4))
+            )
+
+        graphics = clip.get("graphics", [])
+        boxes = [motion.bounds(g, width, height) for g in graphics]
+
+        def overlap(a, b, sa, ea, sb, eb):
+            return (
+                max(sa, sb) < min(ea, eb)
+                and max(a[0], b[0]) < min(a[2], b[2])
+                and max(a[1], b[1]) < min(a[3], b[3])
+            )
+
+        for i, g in enumerate(graphics):
+            for j, h in enumerate(graphics[:i]):
+                if overlap(
+                    boxes[i], boxes[j], g["start"], g["end"], h["start"], h["end"]
+                ):
+                    warn("graphics_overlap", str(i), max(g["start"], h["start"]))
+        captions = []
+        for q in clip["cues"]:
+            if reel.styled(q, project["style"]):
+                row = shot.get("design", {}).get(q["id"])
+                check(
+                    row and row["frames"] > 0, "missing timed typography measurements"
+                )
+                if row["low_contrast"] or not row["sampled"]:
+                    warn("check_contrast", q["id"], row.get("worst_at", q["start"]))
+                if row["fallback"]:
+                    warn("hand_font_fallback", q["id"], q["start"])
+            graphic = reel.overlay(q, project["style"], width)
+            if graphic is None:
+                warn("empty_caption", q["id"], q["start"])
+                continue
+            x, y, _, alpha = graphic
+            box = (x, y, x + alpha.shape[1], y + alpha.shape[0])
+            for g, b in list(zip(graphics, boxes)) + captions:
+                if overlap(box, b, q["start"], q["end"], g["start"], g["end"]):
+                    warn("caption_overlap", q["id"], max(q["start"], g["start"]))
+            captions.append((q, box))
+    return warnings
+
+
 def template(base, video):
     project = agent.load(base)
     plan = project.get("planning", {})
     card = plan.get("story")
     detail = {}
+    extra = ()
+    if has_art(project):
+        extra = DESIGN_CHECKS
+        detail["visual_review"] = inspect_design(
+            project, agent.read(video.with_suffix(".report.json"))
+        )
     if card:
         shots = {r["clip"]: r["at"] for r in agent.timeline(project)}
         windows = {b["id"]: shots[b["clip"]] for b in plan["beats"]}
@@ -53,7 +128,7 @@ def template(base, video):
         editor="",
         reviewer="",
         decision=None,
-        checks=dict.fromkeys(CHECKS + story.checks(card)),
+        checks=dict.fromkeys(CHECKS + story.checks(card) + extra),
         scores=dict.fromkeys(LIMITS),
         evidence="",
     )
@@ -109,10 +184,11 @@ def technical(base, video, ids):
         av_delta=delta,
         board=p.get("planning", {}).get("board"),
         report_sha256=digest(report),
+        visual_review=inspect_design(p, report) if has_art(p) else [],
     )
 
 
-def content(review, ids, independent=False, card=None):
+def content(review, ids, independent=False, card=None, art=False):
     check(all(review[k] == v for k, v in ids.items()), "stale review")
     for field in ("editor", "reviewer", "evidence"):
         check(
@@ -129,7 +205,7 @@ def content(review, ids, independent=False, card=None):
         ),
         "invalid or missing scores",
     )
-    required = CHECKS + story.checks(card)
+    required = CHECKS + story.checks(card) + (DESIGN_CHECKS if art else ())
     check(set(checks) == set(required), "missing or unknown checks")
     blockers = [name for name in required if checks[name] is not True]
     return dict(
@@ -160,8 +236,11 @@ def evaluate(base, video, review, independent=False):
         result["technical"] = dict(passed=False, error=str(exc))
         return result
     try:
-        card = agent.load(base).get("planning", {}).get("story")
-        result["content"] = content(agent.read(review), ids, independent, card)
+        project = agent.load(base)
+        card = project.get("planning", {}).get("story")
+        result["content"] = content(
+            agent.read(review), ids, independent, card, has_art(project)
+        )
         result["passed"] = result["content"]["passed"]
     except FAILURES as exc:
         result["content"] = dict(passed=False, error=str(exc))

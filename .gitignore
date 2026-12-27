@@ -101,3 +101,23 @@
 !/test_archive.py
 !/ANALYTICS.md
 !/IMPLEMENTATION.md
+
+# Typography and background contrast
+!/typography.py
+!/design.py
+!/test_typography.py
+!/test_design.py
+!/test_visual.py
+
+# Reference breakdown and animated overlays
+!/motion.py
+!/reference.py
+!/hf_bridge.py
+!/test_motion.py
+!/test_reference.py
+!/test_bridge.py
+
+# Private reference index and edit outcomes
+!/refdb.py
+!/test_refdb.py
+!/test_camera_metrics.py
