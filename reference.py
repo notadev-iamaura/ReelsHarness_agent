@@ -220,11 +220,21 @@ def _shots(path, video, duration, fps):
         hist = np.bincount(bins, minlength=512)
         change, zoom = 0, None
         if prev is not None:
-            change = float(cv.absdiff(frame, prev).mean()) / 255
+            delta = cv.absdiff(frame, prev)
+            change = float(delta.mean()) / 255
             shift = np.abs(hist - old_hist).sum() / (2 * SIDE * SIDE)
             cut = (
                 change > 0.22
                 or (change > 0.09 and shift > 0.43)
+                # A colour-board change may mostly affect one channel. Require
+                # a quiet baseline, a large histogram shift and spatial support
+                # to avoid counting a small animated label as a whole new shot.
+                or (
+                    change > 0.045
+                    and change > 4 * baseline
+                    and shift > 0.75
+                    and np.mean(delta.max(axis=2) > 20) > 0.6
+                )
                 or (change > 0.12 and change > 2.75 * baseline)
             )
             if cut:

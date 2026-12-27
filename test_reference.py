@@ -15,6 +15,28 @@ import reference
 
 
 class Reference(unittest.TestCase):
+    def test_subtle_card_cut(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "cards.mp4"
+            sp.run(
+                [
+                    "ffmpeg",
+                    "-v",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "color=0x104c4a:s=160x96:r=24:d=1[a];color=0x182751:s=160x96:r=24:d=1[b];"
+                    "[a][b]concat=n=2:v=1:a=0,drawbox=x=32:y=20:w=48:h=25:color=white:t=fill:enable='between(t,0.4,0.7)'",
+                    "-c:v",
+                    "libx264",
+                    str(path),
+                ],
+                check=True,
+            )
+            report = reference.analyze(path)
+            self.assertEqual([s["start"] for s in report["shots"]], [0, 1])
+
     def test_local_cli(self):
         with tempfile.TemporaryDirectory() as d:
             work = Path(d)
